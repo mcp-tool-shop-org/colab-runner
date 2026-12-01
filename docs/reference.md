@@ -138,6 +138,14 @@ tmp.write_text("run\n", encoding="utf-8")
 os.replace(tmp, out / "phase.txt")
 ```
 
+**Worked example: a quiet setup step and per-unit progress.** `examples/quiet_setup_per_unit/` wraps a long,
+silent setup command (a venv sync, a model download) with a background heartbeat ticker that keeps
+`setup.log` growing, stopped cleanly by a `trap ... EXIT` the moment the quiet command returns; and shows
+per-unit progress for a payload whose native output is one growing JSONL file (so its first integer never
+moves): one small marker file per finished unit under `$CR_OUT_DIR/progress/unit_NNNN`, each holding `1`, so
+`CR_PROGRESS_GLOB`'s sum of first integers moves on every unit instead of stalling on the JSONL file's
+constant leading field.
+
 **Secrets & binary-safe download scrub.** Pass a secret as `--env NAME`, with NAME set in the caller's environment. `--env NAME=VALUE`
 puts the value in the runner's own command line. Values reach the VM inside the uploaded notebook cell file, never as arguments to the `colab` CLI.
 Every CLI output line and error line is scrubbed with the vendored library's `scrub_colab_tokens` and stripped of local home directory paths (`~`). Downloaded files and

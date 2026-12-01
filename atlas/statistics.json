@@ -562,7 +562,7 @@
     "level": "low",
     "reason": "fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions"
   },
-  "generatedAt": "2026-12-01T05:00:25.212Z",
+  "generatedAt": "2026-12-01T05:16:44.253Z",
   "generatedFrom": {
     "commit": "b77f3fb7dde9a56d091ae6da55ab630e79f36bb6"
   },
@@ -884,7 +884,7 @@
     }
   ],
   "parameters": {
-    "appliedChangesetLimit": 23.75,
+    "appliedChangesetLimit": 24.25,
     "changeset": 50,
     "changesetFraction": 0.25,
     "cohesionDrop": 0.2,
@@ -894,7 +894,7 @@
     "floorHeld": false,
     "floorTrigger": "both",
     "headDate": "2026-11-27T09:40:54-05:00",
-    "inScopeFiles": 95,
+    "inScopeFiles": 97,
     "pinnedStart": null,
     "priorFloor": "fallen",
     "qualifyingCommits": 23,

@@ -668,6 +668,203 @@ class SpendTest(unittest.TestCase):
                 self.assertEqual(colab.usage_count, 1)
 
 
+class LaneFieldsTest(unittest.TestCase):
+    """Issue #15: Runner.run(extra=...) carries a lane's own JSON object into runner_result.json on every terminal
+    path, scrubbed, with None (the default) leaving runner_result.json exactly as it was before this feature."""
+
+    def test_omitted_extra_leaves_runner_result_json_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            res = runner.run(script="/content/x.sh", wall_s=3600)
+            self.assertEqual(res.reason, "done")
+            self.assertIsNone(res.extra)
+            written = json.loads((runner.out_dir / "runner_result.json").read_text())
+            self.assertIn("extra", written)
+            self.assertIsNone(written["extra"])
+
+    def test_normal_completion_persists_the_lane_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            extra = {"study_id": "s1", "attempt": 3, "ok": True, "tags": ["a", "b"], "note": None}
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=extra)
+            self.assertEqual(res.reason, "done")
+            self.assertEqual(res.extra, extra)
+            written = json.loads((runner.out_dir / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], extra)
+
+    def test_lane_fields_are_scrubbed_of_tokens_and_home_paths(self):
+        from tests.test_tokens import fake_tokens, values
+
+        t = fake_tokens()
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            extra = {
+                "secret": "Authorization: Bearer " + t["bearer"],
+                "nested": {"list": ["plain", "HF_TOKEN=" + t["hf"]]},
+                "home": "/home/someone/proj/out",
+            }
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=extra)
+            self.assertEqual(res.reason, "done")
+            result_text = (runner.out_dir / "runner_result.json").read_text(encoding="utf-8")
+            for v in values(t):
+                self.assertNotIn(v, result_text)
+            self.assertNotIn("/home/someone", result_text)
+            self.assertIn("[REDACTED]", result_text)
+            # scrubbed on the in-memory RunResult too, not only in the file written to disk
+            self.assertNotIn(t["bearer"], res.extra["secret"])
+            self.assertIn("~", res.extra["home"])
+
+    def test_every_terminal_path_carries_the_lane_fields(self):
+        """done, start_failed (a named refusal), dead, and a crash (error) each write runner_result.json with
+        extra; wall and cap are covered by the runner's own time-left arithmetic, exercised elsewhere."""
+        extra = {"lane": "demo", "n": 1}
+
+        # done
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=extra)
+            self.assertEqual((res.reason, res.extra), ("done", extra))
+
+        # start_failed, a named refusal (JOB_ALREADY_EXISTS)
+        with tempfile.TemporaryDirectory() as tmp:
+            from colab_runner.runner import Runner
+
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            step1, _ = make(colab, Path(tmp) / "s1")
+            self.assertEqual(step1.run(script="/content/step1.sh", wall_s=3600).reason, "done")
+            step2 = Runner(colab, "s2", Path(tmp) / "s2" / "out", clock=colab.clock.now, sleep=colab.clock.sleep)
+            res2 = step2.run(script="/content/step2.sh", wall_s=3600, extra=extra)
+            self.assertEqual(res2.reason, "start_failed")
+            self.assertIsNotNone(res2.refusal)
+            self.assertEqual(res2.extra, extra)
+            written = json.loads((step2.out_dir / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], extra)
+
+        # dead (no status file, not alive)
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(alive=False))
+            runner, _ = make(colab, tmp)
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=extra, dead_confirm=1)
+            self.assertEqual(res.reason, "dead")
+            self.assertEqual(res.extra, extra)
+            written = json.loads((runner.out_dir / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], extra)
+
+        # error (an exception raised out of a poll)
+        with tempfile.TemporaryDirectory() as tmp:
+            def boom(kind, fake):
+                if kind == "poll" and fake.poll_count == 1:
+                    raise RuntimeError("boom")
+
+            colab = FakeColab(on_call=boom)
+            runner, _ = make(colab, tmp)
+            with self.assertRaises(RuntimeError):
+                runner.run(script="/content/x.sh", wall_s=3600, extra=extra)
+            self.assertEqual(runner._res.reason, "error")
+            self.assertEqual(runner._res.extra, extra)
+            written = json.loads((runner.out_dir / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], extra)
+
+    def test_a_post_run_quarantine_rewrite_keeps_the_lane_fields(self):
+        from colab_runner.colab_cli import BinaryDownloadRefused
+
+        extra = {"lane": "post-run"}
+        png_head = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\xff\xd8\xfe"
+        poisoned = png_head + b"access_token=abcdefghijklmnopqrstuvwxyz0123456789ABCD\x00"
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=extra)
+            self.assertEqual(res.reason, "done")
+            colab.run_log = poisoned  # a lane's own download through the same Runner, after run() returned
+            with self.assertRaises(BinaryDownloadRefused):
+                runner.download("/content/job.run.out", runner.out_dir / "renders" / "late.png")
+            written = json.loads((runner.out_dir / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], extra)
+            self.assertEqual((written["reason"], written["stopped"]), ("done", True))  # the end itself unchanged
+            self.assertEqual(len(written["quarantined"]), 1)
+
+    def test_a_non_dict_extra_is_refused_before_any_colab_call(self):
+        from colab_runner.errors import Refused
+
+        for bad in (["a", "b"], "just a string", 3, 3.5, True):
+            with self.subTest(bad=type(bad).__name__), tempfile.TemporaryDirectory() as tmp:
+                colab = FakeColab(polls=lambda n, env: rec(rc=0))
+                runner, _ = make(colab, tmp)
+                with self.assertRaises(Refused) as cm:
+                    runner.run(script="/content/x.sh", wall_s=3600, extra=bad)
+                self.assertEqual(cm.exception.code, "LANE_FIELDS_INVALID")
+                self.assertEqual(colab.calls, [])  # refused before any colab call: no session marker either
+                self.assertFalse((runner.out_dir / "session_open.json").exists())
+                self.assertFalse((runner.out_dir / "runner_result.json").exists())
+
+    def test_a_null_extra_is_the_same_as_omitting_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = FakeColab(polls=lambda n, env: rec(rc=0))
+            runner, _ = make(colab, tmp)
+            res = runner.run(script="/content/x.sh", wall_s=3600, extra=None)
+            self.assertEqual(res.reason, "done")
+            self.assertIsNone(res.extra)
+
+
+class LaneFieldsCliTest(unittest.TestCase):
+    """Issue #15, the CLI surface: `--lane-fields PATH` loads a JSON file and merges it (scrubbed) into
+    runner_result.json's extra; a missing file, bad JSON, or a non-object JSON value is a clean refusal."""
+
+    def _run(self, tmp, extra_args):
+        import contextlib
+        import io
+        from unittest import mock
+
+        from colab_runner.__main__ import main
+
+        colab = FakeColab(polls=lambda n, env: rec(rc=0))
+        argv = ["run", "--session", "s", "--out-dir", str(Path(tmp) / "out"), "--script", "/c/x.sh",
+                "--wall-s", "3600", "--max-rate", "1", "--cap", "5", "--cleanup-bound-s", "600"] + extra_args
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch("colab_runner.__main__.cli_from_env", return_value=colab), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = main(argv)
+        return code, out.getvalue() + err.getvalue()
+
+    def test_lane_fields_file_is_merged_into_runner_result_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fields_path = Path(tmp) / "lane_fields.json"
+            fields_path.write_text(json.dumps({"study_id": "s9", "n": 2}), encoding="utf-8")
+            code, text = self._run(tmp, ["--lane-fields", str(fields_path)])
+            self.assertEqual(code, 0, text)
+            written = json.loads((Path(tmp) / "out" / "runner_result.json").read_text())
+            self.assertEqual(written["extra"], {"study_id": "s9", "n": 2})
+
+    def test_a_missing_lane_fields_file_is_refused_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, text = self._run(tmp, ["--lane-fields", str(Path(tmp) / "nope.json")])
+            self.assertEqual(code, 1)
+            self.assertIn("REFUSED: LANE_FIELDS_INVALID", text)
+            self.assertFalse((Path(tmp) / "out").exists())
+
+    def test_invalid_json_in_the_lane_fields_file_is_refused_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fields_path = Path(tmp) / "lane_fields.json"
+            fields_path.write_text("{not valid json", encoding="utf-8")
+            code, text = self._run(tmp, ["--lane-fields", str(fields_path)])
+            self.assertEqual(code, 1)
+            self.assertIn("REFUSED: LANE_FIELDS_INVALID", text)
+
+    def test_a_non_object_json_value_is_refused_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fields_path = Path(tmp) / "lane_fields.json"
+            fields_path.write_text(json.dumps(["a", "b"]), encoding="utf-8")
+            code, text = self._run(tmp, ["--lane-fields", str(fields_path)])
+            self.assertEqual(code, 1)
+            self.assertIn("REFUSED: LANE_FIELDS_INVALID", text)
+            self.assertFalse((Path(tmp) / "out").exists())
+
+
 class CliEnvTest(unittest.TestCase):
     def test_cli_from_env(self):
         import os

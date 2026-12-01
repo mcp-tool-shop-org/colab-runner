@@ -40,6 +40,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from colab_runner.colab_cli import (
     EXEC_REPORT_S,
+    EXTRA_TOKEN_PATTERNS,
     KILL_WAIT_S,
     BinaryDownloadRefused,
     QuarantineEscape,
@@ -98,9 +99,12 @@ def scrub_obj(obj: Any) -> Any:
 
 
 def _scrub_source() -> str:
-    """The library's token scrub for the VM cells: its patterns, and its own function source. The VM has no copy of
-    the library, so the cell carries the one implementation instead of a copy of one of its regexes."""
+    """The library's token scrub for the VM cells: its patterns, plus the Issue #19 extra families
+    (colab_cli.EXTRA_TOKEN_PATTERNS), and the library's own function source applied over all of them. The VM has
+    no copy of the library, so the cell carries the one implementation instead of a copy of one of its regexes;
+    the extra families ride the same mechanism (one TOKEN_SCRUB_PATTERNS list, one scrub_colab_tokens loop)."""
     pats = [(p.pattern, p.flags, repl) for p, repl in lg.TOKEN_SCRUB_PATTERNS]
+    pats += [(p.pattern, p.flags, repl) for _name, p, repl in EXTRA_TOKEN_PATTERNS]
     return (
         "import re as _cr_re\n"
         "TOKEN_SCRUB_PATTERNS = [(_cr_re.compile(_p, _f), _r) for _p, _f, _r in %r]\n" % (pats,)
@@ -201,6 +205,10 @@ class RunResult:
     # a `cap` end: {code, message, hint, retryable}, the code read from the trip's leading `CODE:` (see
     # errors.cap_trip_record); None on every other end. `detail` keeps the trip string as it was
     cap_trip: Optional[dict] = None
+    # Issue #15: a lane's own metadata (Runner.run(extra=...), or the CLI's --lane-fields), a JSON object carried
+    # into every write of runner_result.json (every string in it scrubbed, the same as every other field here).
+    # None (serialized as `"extra": null`) when omitted.
+    extra: Optional[dict] = None
 
 
 class RunInterrupted(Exception):
@@ -598,6 +606,7 @@ class Runner:
         unreachable_polls: int = 10,
         unreachable_s: float = 1800.0,
         detach_watcher: bool = False,
+        extra: Optional[dict[str, Any]] = None,
     ) -> RunResult:
         """`guard` (a SpendGuard, or anything with check(elapsed_s) and seconds_left(elapsed_s), and optionally
         fold_usage(...)) ends the run at the cap and bounds every step by its ceiling. Refusals (Refused) are raised
@@ -606,9 +615,16 @@ class Runner:
         `detach_watcher` (off by default): spawn a detached watcher process (its own session) right after
         `session_open.json` is written, so a SIGKILL of this process (or of its whole process group) still gets the
         session stopped. Harmless either way: the watcher never acts while the marker it watches is already gone,
-        which is the case on every normal exit of `run()` (the `finally` below removes it on a confirmed stop)."""
+        which is the case on every normal exit of `run()` (the `finally` below removes it on a confirmed stop).
+
+        `extra` (Issue #15): a lane's own metadata, a JSON object (a dict) or None (the default; every caller that
+        omits it sees runner_result.json unchanged). A non-dict `extra` is refused by name (LANE_FIELDS_INVALID)
+        before any `colab` call, the same as every other setting `_check_run` validates. Once accepted it is carried
+        on `RunResult.extra` and written into runner_result.json on every terminal path (done, cap, wall, dead,
+        refusal, error, and a post-run quarantine rewrite), every string in it scrubbed like every other field
+        (write_json_atomic -> scrub_obj)."""
         kit_env = self._check_run(script, hold_s, heartbeat_s, env, wall_s, guard, progress_stall_s, setup_stall_s,
-                                  dead_confirm, resident, unreachable_polls, unreachable_s, opened_monotonic)
+                                  dead_confirm, resident, unreachable_polls, unreachable_s, opened_monotonic, extra)
         if env:
             self._job_env = {
                 str(k): str(v) for k, v in env.items() if k not in _CELL_TRANSIENT_ENV
@@ -621,6 +637,9 @@ class Runner:
             guard.log = lambda msg: self.log(scrub(msg))
         self._resident, self._oom_seen, self._log_collected, self._skip_salvage = None, False, False, False
         self._res = RunResult("error")
+        # scrubbed up front, like every other field a lane or a trip can carry (res.last, res.detail, ...): never
+        # held with a raw token in memory, even before write_json_atomic's own (idempotent) pass over the whole dict
+        self._res.extra = scrub_obj(extra) if extra is not None else None
         self._download_refusal = None
         self._run_id = kit_env["CR_RUN_ID"]
         self._job_reused = False
@@ -669,8 +688,14 @@ class Runner:
         return self._res
 
     def _check_run(self, script, hold_s, heartbeat_s, env, wall_s, guard, progress_stall_s, setup_stall_s,
-                   dead_confirm, resident, unreachable_polls, unreachable_s, opened_monotonic=None) -> dict:
+                   dead_confirm, resident, unreachable_polls, unreachable_s, opened_monotonic=None,
+                   extra=None) -> dict:
         """Every refusal, by name, before any `colab` call."""
+        if extra is not None and not isinstance(extra, dict):
+            # Issue #15: a lane's extra fields must be a JSON object; anything else is refused by name before a
+            # session is ever opened (never caught by the run's own try/except, same as every refusal below).
+            raise Refused("LANE_FIELDS_INVALID", "extra must be a JSON object (a dict) or None (got %s: %r)"
+                          % (type(extra).__name__, extra))
         require_number("WALL_INVALID", "wall_s", wall_s)
         if opened_monotonic is not None and (
             not isinstance(opened_monotonic, (int, float))

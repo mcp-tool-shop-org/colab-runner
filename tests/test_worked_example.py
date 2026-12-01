@@ -1,9 +1,10 @@
-"""End-to-end worked example test for merchant-league local OpenAI-compatible seats."""
+"""End-to-end worked example tests: merchant-league seats, and the quiet-setup/per-unit-progress example."""
 
 import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,9 @@ from colab_runner.__main__ import main
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "merchant_league_seats"
 EXAMPLE_SPEC = EXAMPLE_DIR / "colab-window.toml"
+
+QUIET_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "quiet_setup_per_unit"
+QUIET_EXAMPLE_SPEC = QUIET_EXAMPLE_DIR / "colab-window.toml"
 
 
 class WorkedExampleTest(unittest.TestCase):
@@ -164,6 +168,92 @@ class WorkedExampleTest(unittest.TestCase):
             )
             self.assertNotEqual(proc_dry_fail.returncode, 0)
             self.assertIn("set by colab-runner; run this script through colab-runner", proc_dry_fail.stderr)
+
+
+_POLL_TRACE_RE = re.compile(
+    r"poll ok: phase=(?P<phase>\S+) progress=(?P<progress>\d+|None) units=\S+ alive=\S+ rc=\S+"
+)
+
+
+class QuietSetupPerUnitWorkedExampleTest(unittest.TestCase):
+    """Issue #18: a worked example for long, quiet setup steps and per-unit progress."""
+
+    def test_dry_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dry_dir = Path(tmp) / "qs-dry"
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main([
+                    "launch", "--spec", str(QUIET_EXAMPLE_SPEC), "--out-dir", str(dry_dir), "--dry",
+                ])
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertIn("DRY_RUN_OK", out.getvalue())
+            plan = json.loads((dry_dir / "dry_run_plan.json").read_text(encoding="utf-8"))
+            self.assertEqual(plan["card"], "CPU")
+            self.assertEqual(len(plan["staged_files"]), 2)
+
+    def test_local_cpu_quiet_setup_ticker_and_per_unit_progress(self):
+        if os.name != "posix":
+            self.skipTest("local-cpu VM execution requires POSIX bash/nohup")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cpu_dir = Path(tmp) / "qs-cpu"
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main([
+                    "launch", "--spec", str(QUIET_EXAMPLE_SPEC), "--out-dir", str(cpu_dir), "--local-cpu",
+                    "--verbose",
+                ])
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertIn("LAUNCH_END status=done", out.getvalue())
+
+            outcome = json.loads((cpu_dir / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(outcome["status"], "done")
+            self.assertEqual(outcome["run_rc"], 0)
+            self.assertTrue(outcome["session_stopped_confirmed"])
+            self.assertEqual(outcome["collected_outputs"], ["results.jsonl"])
+            self.assertEqual(outcome["missing_outputs"], [])
+            self.assertEqual(outcome["output_errors"], {})
+
+            # --- quiet setup step: the heartbeat ticker grew setup.log, then stopped cleanly on EXIT ---
+            out_dir = cpu_dir / "_local_vm_content" / "quiet_setup_demo_out"
+            setup_log = (out_dir / "setup.log").read_text(encoding="utf-8")
+            heartbeat_lines = [ln for ln in setup_log.splitlines() if ln.endswith("heartbeat: quiet setup still running")]
+            # The ticker fired more than once: setup.log grew across several ticks while the quiet step ran.
+            self.assertGreaterEqual(len(heartbeat_lines), 2, setup_log)
+            finish_idx = setup_log.index("quiet dependency sync finished")
+            last_heartbeat_idx = setup_log.rindex("heartbeat: quiet setup still running")
+            self.assertLess(last_heartbeat_idx, finish_idx, "a heartbeat line was appended after setup finished")
+
+            ticker_pid = int((out_dir / "ticker.pid").read_text(encoding="utf-8").strip())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(ticker_pid, 0)  # the trap killed and reaped the ticker: no leaked process
+
+            # --- per-unit progress: results.jsonl grows one line per unit; progress/unit_* markers advance ---
+            results_lines = [
+                json.loads(ln)
+                for ln in (cpu_dir / "collected" / "results.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([r["unit"] for r in results_lines], [1, 2, 3, 4, 5])
+            # The native payload's leading integer (schema_version) never moves: the trap the example documents.
+            self.assertEqual({r["schema_version"] for r in results_lines}, {1})
+
+            progress_dir = out_dir / "progress"
+            unit_markers = sorted(p.name for p in progress_dir.glob("unit_*"))
+            self.assertEqual(unit_markers, [f"unit_{i:04d}" for i in range(1, 6)])
+            for marker in unit_markers:
+                self.assertEqual((progress_dir / marker).read_text(encoding="utf-8").strip(), "1")
+
+            # The runner's own poll trace (--verbose) saw progress advance unit by unit, never backwards.
+            progress_seq = [
+                (0 if m["progress"] == "None" else int(m["progress"]))
+                for m in (_POLL_TRACE_RE.match(ln.strip()) for ln in err.getvalue().splitlines())
+                if m is not None and m["phase"] != "setup"
+            ]
+            self.assertGreaterEqual(len(progress_seq), 1, err.getvalue())
+            self.assertEqual(progress_seq, sorted(progress_seq))
+            self.assertGreater(len(set(progress_seq)), 1, "progress never advanced across units: %r" % progress_seq)
+            self.assertEqual(progress_seq[-1], 5)
 
 
 if __name__ == "__main__":
