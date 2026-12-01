@@ -463,6 +463,81 @@ class MultiPoolQueueResilienceTest(unittest.TestCase):
             self.assertEqual(res_lk["exit_code"], 2)
             self.assertIn("CARD_MIX_REFUSED", res_lk["jobs"][0]["error"] or "")
 
+    def test_fallback_cap_wall_overrides_and_upfront_cleanup_reserve_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Spec with 4 collect outputs -> default cleanup_bound_s = 2436s -> A100 @ 9.5/h needs > 6.43 CU cap.
+            spec_p = _make_job_spec(
+                root, "j_repro", study="st-repro-fb", card="L4", shape="standard", max_rate=2.5, cap=3.5, wall_s=2400.0,
+            )
+            spec_txt = spec_p.read_text(encoding="utf-8").replace(
+                'collect = ["result.json"]',
+                'collect = ["a.json", "b.json", "c.md", "repros"]',
+            )
+            spec_p.write_text(spec_txt, encoding="utf-8")
+
+            # 1) Inheriting L4 cap=3.5 onto A100 @ 9.5/h fails FAST during QueueSpec.from_file (CAP_TOO_SMALL_FOR_CLEANUP).
+            bad_fb_q = root / "q_bad_fb_cap.toml"
+            bad_fb_q.write_text(
+                'schema_version = 1\n[queue]\nout_root = "out_bad"\nline = "repro"\n'
+                '[[jobs]]\nid = "j1"\nspec = "j_repro.toml"\npurpose = "p"\ncomparative = false\n'
+                '[[jobs.fallback]]\ncard = "A100"\nshape = "standard"\nmax_rate = 9.5\nafter_refusals = 2\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(Refused) as ctx:
+                QueueSpec.from_file(bad_fb_q)
+            self.assertEqual(ctx.exception.code, "CAP_TOO_SMALL_FOR_CLEANUP")
+            self.assertIn("fallback[0] A100", ctx.exception.message)
+
+            # 2) Invalid fallback cap / wall_s refused with SPEC_INVALID.
+            for bad_field in ("cap = 0", "wall_s = -10"):
+                q_inv = root / "q_inv_fb.toml"
+                q_inv.write_text(
+                    'schema_version = 1\n[queue]\nout_root = "out_inv"\nline = "repro"\n'
+                    '[[jobs]]\nid = "j1"\nspec = "j_repro.toml"\npurpose = "p"\ncomparative = false\n'
+                    f'[[jobs.fallback]]\ncard = "A100"\nshape = "standard"\nmax_rate = 9.5\n{bad_field}\n',
+                    encoding="utf-8",
+                )
+                with self.assertRaises(Refused) as inv_ctx:
+                    QueueSpec.from_file(q_inv)
+                self.assertEqual(inv_ctx.exception.code, "SPEC_INVALID")
+
+            # 3) Explicit fallback cap=10.0, wall_s=1800 passes QueueSpec.from_file and propagates on switch.
+            good_fb_q = root / "q_good_fb_cap.toml"
+            good_fb_q.write_text(
+                'schema_version = 1\n[queue]\nout_root = "out_good"\nline = "repro"\n'
+                'capacity_retries = 2\ncapacity_backoff_s = 10\n'
+                '[[jobs]]\nid = "j1"\nspec = "j_repro.toml"\npurpose = "p"\ncomparative = false\n'
+                '[[jobs.fallback]]\ncard = "A100"\nshape = "standard"\nmax_rate = 9.5\ncap = 10.0\nwall_s = 1800\nafter_refusals = 2\n',
+                encoding="utf-8",
+            )
+            q_loaded = QueueSpec.from_file(good_fb_q)
+            self.assertEqual(q_loaded.jobs[0].fallbacks[0].cap, 10.0)
+            self.assertEqual(q_loaded.jobs[0].fallbacks[0].wall_s, 1800.0)
+
+            clk = FakeClock()
+            sim = MultiPoolSimColab(
+                clock=clk,
+                new_by_card={"L4": [CliResult(1, "", "503 Service Unavailable"), CliResult(1, "", "503 Service Unavailable")]},
+                usage=usage_text(rate=0.0, n=0, balance=100.0),
+                polls=lambda n, env: (clk.advance(20.0) or rec(rc=0, progress=1)),
+                remote_files={
+                    "/content/j_repro_work/a.json": b"{}\n",
+                    "/content/j_repro_work/b.json": b"[]\n",
+                    "/content/j_repro_work/c.md": b"# ok\n",
+                    "/content/j_repro_work/repros": b"ok\n",
+                },
+            )
+            res = run_queue(good_fb_q, state_dir=root / "state", colab=sim, clock=clk.now, sleep=clk.sleep)
+            self.assertEqual(res["exit_code"], 0, res)
+            self.assertEqual([c for c, _ in sim.new_card_history], ["L4", "L4", "A100"])
+            jrec = res["jobs"][0]
+            self.assertEqual((jrec["card"], jrec["cap_ccu"], jrec["wall_s"]), ("A100", 10.0, 1800.0))
+            out_disk = json.loads((Path(jrec["out_dir"]) / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(out_disk["cap_ccu"], 10.0)
+            self.assertEqual(out_disk["fallback"]["effective_cap"], 10.0)
+            self.assertEqual(out_disk["fallback"]["effective_wall_s"], 1800.0)
+
     def test_resume_skips_done_archives_prior_non_done_and_halts_on_unconfirmed_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

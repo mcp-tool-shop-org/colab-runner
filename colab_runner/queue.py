@@ -61,6 +61,8 @@ class FallbackTarget:
     shape: Optional[str]
     max_rate: float
     after_refusals: int = 1
+    cap: Optional[float] = None
+    wall_s: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,24 @@ class QueueSpec:
                 spec=spec,
             )
 
+            _validate_target_cap_budget(
+                job_id=job_id,
+                target_label="primary %s" % card_spec.name,
+                spec=spec,
+                card_spec=card_spec,
+                max_rate=eff_rate,
+                cap=eff_cap,
+            )
+            for fidx, fb in enumerate(fallbacks):
+                _validate_target_cap_budget(
+                    job_id=job_id,
+                    target_label="fallback[%d] %s" % (fidx, fb.card),
+                    spec=spec,
+                    card_spec=resolve_card(fb.card),
+                    max_rate=fb.max_rate,
+                    cap=fb.cap if fb.cap is not None else eff_cap,
+                )
+
             jobs.append(QueueJobSpec(
                 job_id=job_id,
                 spec_path=sp.resolve(),
@@ -291,6 +311,37 @@ class QueueSpec:
         )
 
 
+def _validate_target_cap_budget(
+    *,
+    job_id: str,
+    target_label: str,
+    spec: WindowSpec,
+    card_spec: Any,
+    max_rate: float,
+    cap: float,
+) -> None:
+    """Fail fast at queue validation when a primary or fallback card's cap cannot clear its cleanup reserve."""
+    from colab_runner.launcher import cleanup_outputs_bound_s, default_cleanup_bound_s
+    from colab_runner.spend import SpendGuard
+
+    probe = Runner(Colab(), "probe", Path.cwd() / "probe_out")
+    if spec.cleanup_bound_s is not None:
+        eff_cleanup = float(spec.cleanup_bound_s)
+    else:
+        outputs_bound_s = cleanup_outputs_bound_s(spec, card_spec, download_timeout_s=probe.download_timeout_s)
+        eff_cleanup = default_cleanup_bound_s(spec.resident, Runner, outputs_bound_s=outputs_bound_s)
+    try:
+        SpendGuard(max_rate=max_rate, cap=cap, margin=spec.margin, cleanup_bound_s=eff_cleanup)
+    except Refused as exc:
+        if exc.code == "CAP_TOO_SMALL_FOR_CLEANUP":
+            raise Refused(
+                "CAP_TOO_SMALL_FOR_CLEANUP",
+                "queued job %r (%s): %s (raise `cap` on this target or reduce declared outputs)"
+                % (job_id, target_label, exc.message),
+            ) from None
+        raise
+
+
 def _parse_job_fallbacks(
     raw_fb: Any,
     *,
@@ -319,7 +370,7 @@ def _parse_job_fallbacks(
         scope = "jobs[%d].fallback[%d]" % (idx, fidx)
         if not isinstance(item, Mapping):
             raise Refused("SPEC_INVALID", "%s must be a table/object" % scope)
-        _reject_unknown_keys(item, frozenset({"card", "shape", "max_rate", "after_refusals"}), scope)
+        _reject_unknown_keys(item, frozenset({"card", "shape", "max_rate", "after_refusals", "cap", "wall_s"}), scope)
         raw_card = item.get("card")
         if not isinstance(raw_card, str) or not raw_card.strip():
             raise Refused("SPEC_INVALID", "%s.card is required" % scope)
@@ -336,6 +387,20 @@ def _parse_job_fallbacks(
         raw_after = item.get("after_refusals", 1)
         require_number("SPEC_INVALID", "%s.after_refusals" % scope, raw_after, low=1, inclusive=True, integer=True)
         after_refusals = int(raw_after)
+
+        raw_fb_cap = item.get("cap")
+        if raw_fb_cap is not None:
+            require_number("SPEC_INVALID", "%s.cap" % scope, raw_fb_cap)
+            fb_cap: Optional[float] = float(raw_fb_cap)
+        else:
+            fb_cap = None
+
+        raw_fb_wall = item.get("wall_s")
+        if raw_fb_wall is not None:
+            require_number("SPEC_INVALID", "%s.wall_s" % scope, raw_fb_wall)
+            fb_wall: Optional[float] = float(raw_fb_wall)
+        else:
+            fb_wall = None
 
         key = (fb_card_spec.name, fb_shape)
         if key in seen_targets:
@@ -357,6 +422,8 @@ def _parse_job_fallbacks(
             shape=fb_shape,
             max_rate=fb_rate,
             after_refusals=after_refusals,
+            cap=fb_cap,
+            wall_s=fb_wall,
         ))
     return tuple(parsed)
 
@@ -366,20 +433,20 @@ class _JobSlot:
     idx: int
     job: QueueJobSpec
     out_dir: Path
-    targets: list[tuple[str, Optional[str], float, int]] = field(default_factory=list)
+    targets: list[tuple[str, Optional[str], float, int, float, float]] = field(default_factory=list)
     target_idx: int = 0
     refusals_on_target: int = 0
     total_attempts: int = 0
     fallback_reason: Optional[str] = None
 
-    def active_target(self) -> tuple[str, Optional[str], float]:
-        card, shape, max_rate, _ = self.targets[self.target_idx]
-        return card, shape, max_rate
+    def active_target(self) -> tuple[str, Optional[str], float, float, float]:
+        card, shape, max_rate, _, cap, wall_s = self.targets[self.target_idx]
+        return card, shape, max_rate, cap, wall_s
 
     def active_pool_key(self, *, local_cpu: bool) -> str:
         if local_cpu:
             return "CPU"
-        card, shape, _ = self.active_target()
+        card, shape, _, _, _ = self.active_target()
         return pool_key_for_card(resolve_card(card), shape)
 
 
@@ -451,9 +518,18 @@ def run_queue(
     slots: list[_JobSlot] = []
     for idx, j in enumerate(q.jobs):
         job_out_dir = j.out_dir if (j.explicit_out_dir or out_root is None) else (eff_out_root / j.job_id).resolve()
-        targets: list[tuple[str, Optional[str], float, int]] = [(j.card, j.shape, j.max_rate, 0)]
+        targets: list[tuple[str, Optional[str], float, int, float, float]] = [
+            (j.card, j.shape, j.max_rate, 0, j.cap, j.wall_s),
+        ]
         for fb in j.fallbacks:
-            targets.append((fb.card, fb.shape, fb.max_rate, fb.after_refusals))
+            targets.append((
+                fb.card,
+                fb.shape,
+                fb.max_rate,
+                fb.after_refusals,
+                fb.cap if fb.cap is not None else j.cap,
+                fb.wall_s if fb.wall_s is not None else j.wall_s,
+            ))
         slots.append(_JobSlot(idx=idx, job=j, out_dir=job_out_dir, targets=targets))
 
     records: list[dict[str, Any]] = [
@@ -564,7 +640,7 @@ def run_queue(
         slot = pending.pop(ready_pos)
         job = slot.job
         rec = records[slot.idx]
-        eff_card, eff_shape, eff_max_rate = slot.active_target()
+        eff_card, eff_shape, eff_max_rate, eff_cap, eff_wall_s = slot.active_target()
         eff_pool = slot.active_pool_key(local_cpu=local_cpu)
 
         # Resume / retry attempt-safe directory preparation (open/pending markers already halted above).
@@ -581,6 +657,8 @@ def run_queue(
                 "effective_card": eff_card,
                 "effective_shape": eff_shape,
                 "effective_max_rate": eff_max_rate,
+                "effective_cap": eff_cap,
+                "effective_wall_s": eff_wall_s,
                 "reason": slot.fallback_reason,
                 "comparative": False,
             }
@@ -589,6 +667,8 @@ def run_queue(
         rec["card"] = "CPU" if local_cpu else eff_card
         rec["shape"] = None if local_cpu else eff_shape
         rec["max_rate"] = eff_max_rate
+        rec["cap_ccu"] = eff_cap
+        rec["wall_s"] = eff_wall_s
         write_json_atomic(state_file, queue_state)
 
         outcome: Optional[dict[str, Any]] = None
@@ -600,9 +680,9 @@ def run_queue(
                 slot.out_dir,
                 card=eff_card,
                 shape=eff_shape,
-                cap=job.cap,
+                cap=eff_cap,
                 max_rate=eff_max_rate,
-                wall_s=job.wall_s,
+                wall_s=eff_wall_s,
                 extra_env=job.env,
                 dry=dry,
                 local_cpu=local_cpu,

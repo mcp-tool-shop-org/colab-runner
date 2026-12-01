@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Fallback `cap`/`wall_s` overrides, upfront `cleanup_reserve` queue validation, and `repo_repro_audit` v2 signal hardening (`colab_runner/queue.py`, `examples/repo_repro_audit/`).** `[[jobs.fallback]]` now supports optional per-target `cap` and `wall_s` overrides, and `QueueSpec.from_file` / `queue validate` validates `SpendGuard` `cleanup_reserve` across both primary and fallback targets up front (`CAP_TOO_SMALL_FOR_CLEANUP`). Hardened `examples/repo_repro_audit/` from live L4 pilot telemetry: added Python AST public API signatures, 1-line docstrings, and matching sibling test excerpts to `slice_repo.py`; upgraded default model to `Qwen/Qwen2.5-Coder-14B-Instruct` (automatic NF4 4-bit on `L4` 24 GiB, `bf16` on `A100` 40 GiB); and filtered harness-originating `AttributeError`/`TypeError` hallucinations while preserving real target exceptions.
+
 ## [0.3.0] - 2026-12-01
 
 - **Multi-pool resilient queue engine, TPU VM telemetry gate, and worked examples (`#38`).** Added per-card capacity cooldown/backoff (`--capacity-retries`, `--capacity-backoff-s`), `--resume`, strictly pre-open `--min-balance` floor (`BALANCE_BELOW_FLOOR`), opt-in non-comparative `[[jobs.fallback]]` (`FALLBACK_COMPARATIVE_REFUSED`), attempt-safe retry archiving (`.attempts/attempt-NN`), host `vcpus`/`ram_gib` + TPU device probing in `vm_card.json`, and worked `V6E1` / `L4` / multi-pool queue examples.

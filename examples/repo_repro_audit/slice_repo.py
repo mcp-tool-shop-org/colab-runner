@@ -118,6 +118,90 @@ def extract_symbols(lang: str, text: str) -> list[str]:
     return out
 
 
+def _first_doc_line(node: ast.AST) -> str:
+    doc = ast.get_docstring(node) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)) else None
+    if not doc:
+        return ""
+    first = doc.strip().splitlines()[0].strip()
+    return first[:120]
+
+
+def _format_py_func_sig(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
+    args_str = ast.unparse(node.args)
+    ret_str = f" -> {ast.unparse(node.returns)}" if node.returns is not None else ""
+    doc = _first_doc_line(node)
+    suffix = f"  # {doc}" if doc else ""
+    return f"{prefix}{node.name}({args_str}){ret_str}{suffix}"
+
+
+def extract_signatures(lang: str, text: str, max_entries: int = 24) -> list[str]:
+    """Extract exact public API signatures and 1-line docstrings to prevent API hallucination."""
+    sigs: list[str] = []
+    if lang == "python":
+        try:
+            tree = ast.parse(text)
+            for node in tree.body:
+                if len(sigs) >= max_entries:
+                    break
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if not node.name.startswith("_"):
+                        sigs.append(_format_py_func_sig(node))
+                elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                    bases = ", ".join(ast.unparse(b) for b in node.bases)
+                    cls_hdr = f"class {node.name}({bases}):" if bases else f"class {node.name}:"
+                    doc = _first_doc_line(node)
+                    if doc:
+                        cls_hdr += f"  # {doc}"
+                    sigs.append(cls_hdr)
+                    for item in node.body:
+                        if len(sigs) >= max_entries:
+                            break
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            if item.name == "__init__" or not item.name.startswith("_"):
+                                sigs.append("  " + _format_py_func_sig(item))
+        except SyntaxError:
+            pass
+    elif lang in ("javascript", "typescript"):
+        for ln in text.splitlines():
+            if JS_EXPORT_RE.match(ln):
+                sigs.append(ln.strip()[:140])
+                if len(sigs) >= max_entries:
+                    break
+    elif lang == "rust":
+        for ln in text.splitlines():
+            if RUST_PUB_RE.match(ln):
+                sigs.append(ln.strip()[:140])
+                if len(sigs) >= max_entries:
+                    break
+    return sigs
+
+
+def _find_sibling_test_excerpt(repo_root: Path, rel_posix: str, max_lines: int = 35, max_chars: int = 1800) -> str:
+    """Return a short excerpt of a matching sibling unit test so models see real input contracts."""
+    rel = Path(rel_posix)
+    stem = rel.stem
+    candidates = [
+        repo_root / "tests" / f"test_{stem}.py",
+        repo_root / "test" / f"test_{stem}.py",
+        repo_root / "tests" / f"{stem}_test.py",
+        repo_root / rel.parent / f"test_{stem}.py",
+        repo_root / rel.parent / f"{stem}.test.ts",
+        repo_root / rel.parent / f"{stem}.test.js",
+        repo_root / "test" / f"{stem}.test.ts",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                raw_lines = cand.read_text(encoding="utf-8").splitlines()[:max_lines]
+            except (OSError, UnicodeDecodeError):
+                continue
+            excerpt = "\n".join(raw_lines).strip()
+            if excerpt:
+                return f"# From {cand.relative_to(repo_root).as_posix()}\n{excerpt}"[:max_chars]
+    return ""
+
+
 def _header_lines(lang: str, lines: list[str], limit: int = 35) -> list[str]:
     hdr: list[str] = []
     for ln in lines[:limit]:
@@ -179,6 +263,8 @@ def slice_repository(
     for (untested_flag, _, rel_posix), _, lang, lines in candidates:
         full_text = "\n".join(lines)
         file_symbols = extract_symbols(lang, full_text)
+        file_signatures = extract_signatures(lang, full_text)
+        sibling_test = _find_sibling_test_excerpt(root, rel_posix)
         header = _header_lines(lang, lines)
         total = len(lines)
         chunk_idx = 0
@@ -200,6 +286,8 @@ def slice_repository(
                 "chunk_index": chunk_idx,
                 "atlas_untested": untested_flag == 0,
                 "symbols": symbols,
+                "signatures": file_signatures,
+                "sibling_test_excerpt": sibling_test,
                 "header": "\n".join(header),
                 "code": snippet,
             })
