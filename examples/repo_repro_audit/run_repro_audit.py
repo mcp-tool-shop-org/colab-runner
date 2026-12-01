@@ -26,7 +26,8 @@ from typing import Any
 
 from slice_repo import slice_repository
 
-DEFAULT_MODEL_L4 = "Qwen/Qwen2.5-Coder-7B-Instruct"  # Apache-2.0, ungated, fits L4 22 GiB in bf16
+DEFAULT_MODEL_L4 = "Qwen/Qwen2.5-Coder-14B-Instruct"  # Apache-2.0, ungated; NF4 4-bit on L4 24 GiB, bf16 on A100 40 GiB
+FALLBACK_MODEL_7B = "Qwen/Qwen2.5-Coder-7B-Instruct"  # bf16 fallback when 4-bit bitsandbytes is absent on <34 GiB VRAM
 
 SENSITIVE_ENV_TOKENS = (
     "TOKEN",
@@ -61,6 +62,7 @@ HARNESS_ERROR_PATTERNS = (
     re.compile(r"\bImportError:"),
     re.compile(r"\bNameError:"),
     re.compile(r"\bAttributeError: module "),
+    re.compile(r"\bAttributeError: '(?:dict|list|tuple|str|int|float|bool|set)' object has no attribute "),
     re.compile(r"takes \d+ positional arguments? but \d+"),
     re.compile(r"missing \d+ required positional argument"),
     re.compile(r"got an unexpected keyword argument"),
@@ -68,6 +70,9 @@ HARNESS_ERROR_PATTERNS = (
     re.compile(r"\bERR_MODULE_NOT_FOUND\b"),
     re.compile(r"error\[E\d+\]:"),
 )
+
+_PY_TRACE_FRAME_RE = re.compile(r'^\s*File "([^"]+)", line \d+, in ', re.MULTILINE)
+_HARNESS_LOCAL_EXC_RE = re.compile(r"\b(?:AttributeError|TypeError):")
 
 CODE_FENCE_RE = re.compile(r"```(?:python|py|javascript|js|mjs|ts|typescript|rust|rs)?\s*\n(.*?)```", re.DOTALL)
 
@@ -116,6 +121,12 @@ def classify_failure(rc: int, combined_output: str, timed_out: bool) -> str:
     for pat in HARNESS_ERROR_PATTERNS:
         if pat.search(combined_output):
             return "discard_bad_harness"
+    # If the final Python traceback frame is inside the candidate test itself and raised
+    # AttributeError or TypeError (e.g. calling a hallucinated method like Adapter.normalize()),
+    # discard it as a bad harness while preserving genuine AttributeError/TypeError inside target code.
+    frames = _PY_TRACE_FRAME_RE.findall(combined_output)
+    if frames and Path(frames[-1]).name == "test_repro_candidate.py" and _HARNESS_LOCAL_EXC_RE.search(combined_output):
+        return "discard_bad_harness"
     return "verified_repro"
 
 
@@ -224,32 +235,81 @@ def build_prompt(slice_row: dict[str, Any]) -> list[dict[str, str]]:
     sys_msg = (
         "You are a precision bug-reproducer engineer. Inspect the source slice and look for ONE concrete, "
         "high-impact bug (off-by-one, conservation/math error, crash on valid boundary input, silent data loss, "
-        "path traversal, or logic inversion). Do NOT invent stylistic complaints or mock the target module. "
+        "path traversal, or logic inversion). Rules:\n"
+        "1. ONLY call functions, classes, methods, and parameter types that appear in the provided API signatures or code — never invent methods.\n"
+        "2. Do NOT mock/monkeypatch the target module and do NOT write tests that probe live hardware/GPU/OS/network state (e.g. live nvidia-smi readings or wall clocks) against hardcoded expected numbers.\n"
+        "3. Match the module's documented input format and types.\n"
         f"Return ONLY a single fenced code block containing a self-contained {framework} test that FAILS against "
         "the buggy implementation and would PASS once fixed. If you see no concrete bug, return an empty block."
     )
+    sigs = slice_row.get("signatures") or []
+    sig_block = "\n".join(sigs) if sigs else "(none)"
+    sibling = (slice_row.get("sibling_test_excerpt") or "").strip()
+    sibling_block = f"\n\nExisting test usage excerpt:\n```{lang}\n{sibling}\n```" if sibling else ""
     user_msg = (
         f"File: {slice_row['path']} (lines {slice_row['start_line']}-{slice_row['end_line']})\n"
         f"Public symbols: {', '.join(slice_row.get('symbols') or [])}\n"
-        f"Header imports:\n{slice_row.get('header') or '(none)'}\n\n"
+        f"Exact API signatures:\n```{lang}\n{sig_block}\n```\n"
+        f"Header imports:\n{slice_row.get('header') or '(none)'}"
+        f"{sibling_block}\n\n"
         f"Code:\n```{lang}\n{slice_row['code']}\n```"
     )
     return [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}]
 
 
-def load_gpu_model(model_id: str) -> tuple[Any, Any]:
-    """Load an Apache-2.0 open-weight coder model on GPU without requiring `accelerate`."""
+def _is_14b_or_larger(model_id: str) -> bool:
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[bB]\b", model_id)
+    return bool(m and float(m.group(1)) >= 12.0)
+
+
+def load_gpu_model(model_id: str, *, load_in_4bit: str = "auto") -> tuple[Any, Any, str]:
+    """Load an Apache-2.0 open-weight coder model on GPU (bf16 on >=34 GiB, NF4 4-bit on L4 24 GiB)."""
     import torch  # type: ignore[import-not-found]
     from transformers import AutoModelForCausalLM, AutoTokenizer  # type: ignore[import-not-found]
 
-    tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
+    vram_gib = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3) if torch.cuda.is_available() else 0.0
+    mode = (load_in_4bit or "auto").strip().lower()
+    want_4bit = mode in ("1", "true", "yes") or (mode == "auto" and vram_gib < 34.0 and _is_14b_or_larger(model_id))
+
+    eff_model_id = model_id
+    if want_4bit:
+        try:
+            import bitsandbytes  # noqa: F401  # type: ignore[import-not-found]
+            from transformers import BitsAndBytesConfig  # type: ignore[import-not-found]
+
+            qcfg = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16,
+            )
+            tok = AutoTokenizer.from_pretrained(eff_model_id, trust_remote_code=False)
+            model = AutoModelForCausalLM.from_pretrained(
+                eff_model_id,
+                quantization_config=qcfg,
+                device_map={"": 0},
+                trust_remote_code=False,
+            )
+            model.eval()
+            return tok, model, f"{eff_model_id} (nf4-4bit)"
+        except ImportError:
+            if mode in ("1", "true", "yes"):
+                raise
+            print(
+                f"[repro] bitsandbytes unavailable on {vram_gib:.1f} GiB VRAM; falling back to {FALLBACK_MODEL_7B} (bf16)",
+                file=sys.stderr,
+                flush=True,
+            )
+            eff_model_id = FALLBACK_MODEL_7B
+
+    tok = AutoTokenizer.from_pretrained(eff_model_id, trust_remote_code=False)
     model = AutoModelForCausalLM.from_pretrained(
-        model_id,
+        eff_model_id,
         torch_dtype=torch.bfloat16,
         trust_remote_code=False,
     ).to("cuda")
     model.eval()
-    return tok, model
+    return tok, model, f"{eff_model_id} (bf16)"
 
 
 def generate_slice_candidates_gpu(
@@ -412,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--test-timeout-s", type=int, default=20)
     p.add_argument("--baseline-cmd", default=os.environ.get("REPRO_BASELINE_CMD") or None)
     p.add_argument("--test-runner-cmd", default=os.environ.get("REPRO_TEST_CMD") or None)
+    p.add_argument("--load-in-4bit", default=os.environ.get("REPRO_LOAD_IN_4BIT", "auto"))
     args = p.parse_args(argv)
 
     t0 = time.monotonic()
@@ -447,9 +508,8 @@ def main(argv: list[str] | None = None) -> int:
         model_label = "deterministic-local-cpu-smoke"
         cand_map = deterministic_local_cpu_candidates(rows)
     else:
-        model_label = args.model
-        print(f"LOADING_MODEL model={model_label}", flush=True)
-        tok, model = load_gpu_model(args.model)
+        print(f"LOADING_MODEL model={args.model} load_in_4bit={args.load_in_4bit}", flush=True)
+        tok, model, model_label = load_gpu_model(args.model, load_in_4bit=args.load_in_4bit)
         (progress_dir / "slice_000").write_text(f"1 model_loaded {model_label}\n", encoding="utf-8")
         print(f"MODEL_LOADED model={model_label} elapsed_s={round(time.monotonic() - t0, 2)}", flush=True)
 

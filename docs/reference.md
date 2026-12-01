@@ -252,11 +252,14 @@ A `line` is a short label that groups related runs (for example `feature-eval` o
     When `colab usage` is parseable and `< min_balance`, refuses with `BALANCE_BELOW_FLOOR` (`0.0` spend) and halts
     launching new jobs; when `colab usage` is unparseable, logs a warning and continues.
   - **Opt-in non-comparative fallback (`comparative = false` + `[[jobs.fallback]]`):** declare `card`, `shape`,
-    `max_rate`, and optional `after_refusals` (default `1`) to route non-comparative volume jobs after pre-open capacity
-    refusals on the primary card. Any fallback on a job where `comparative` is omitted or `true` is refused upfront with
-    `FALLBACK_COMPARATIVE_REFUSED`, multi-job shared studies with GPU fallback are refused with `CARD_MIX_REFUSED`, and
-    sealed specs refuse unauthorized fallback cards with `SEALED_DESTINATION_REFUSED`. Effective card and fallback
-    reason are recorded in both `queue_state.json` and `outcome.json`.
+    `max_rate`, and optional `after_refusals` (default `1`), `cap`, and `wall_s` to route non-comparative volume jobs
+    after pre-open capacity refusals on the primary card. Both primary and fallback targets are checked upfront during
+    `queue validate` against `SpendGuard` (`CAP_TOO_SMALL_FOR_CLEANUP`) so higher-rate fallbacks (e.g. `L4` → `A100`)
+    declare a cap that clears `cleanup_bound_s` before launch. Any fallback on a job where `comparative` is omitted or
+    `true` is refused upfront with `FALLBACK_COMPARATIVE_REFUSED`, multi-job shared studies with GPU fallback are
+    refused with `CARD_MIX_REFUSED`, and sealed specs refuse unauthorized fallback cards with
+    `SEALED_DESTINATION_REFUSED`. Effective card, cap, wall, and fallback reason are recorded in both `queue_state.json`
+    and `outcome.json`.
 
 ## Chunked output download (`outputs.download_parts`)
 

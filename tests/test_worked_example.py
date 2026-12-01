@@ -404,6 +404,48 @@ class TpuL4AndMultiPoolExamplesTest(unittest.TestCase):
             self.assertEqual([r["path"] for r in s_rows], ["src/hot.py", "src/tested.py"])
             self.assertTrue(s_rows[0]["atlas_untested"])
             self.assertIn("compute_hot", s_rows[0]["symbols"])
+            self.assertTrue(any("def compute_hot(x)" in sig for sig in s_rows[0]["signatures"]))
+            self.assertIn("tests/test_hot.py", s_rows[0]["sibling_test_excerpt"])
+
+            # 1b. Verify Pilot 1 empirical harness filters (hallucinated methods / dict args discarded; real target bug kept)
+            sys.path.insert(0, str(REPRO_EXAMPLE_DIR))
+            try:
+                import run_repro_audit as rra
+            finally:
+                sys.path.pop(0)
+
+            hallucinated_attr = (
+                'Traceback (most recent call last):\n'
+                '  File "/tmp/repro_verify_x/repo/test_repro_candidate.py", line 9, in test_norm\n'
+                '    adapter.normalize(vec)\n'
+                "AttributeError: 'OpenvinoAdapter' object has no attribute 'normalize'\n"
+            )
+            self.assertEqual(rra.classify_failure(1, hallucinated_attr, False), "discard_bad_harness")
+
+            dict_arg_attr = (
+                'Traceback (most recent call last):\n'
+                '  File "/tmp/repro_verify_x/repo/test_repro_candidate.py", line 17, in test_stop\n'
+                '    self.adapter.stop_session(request={"model": "m2"})\n'
+                '  File "/tmp/repro_verify_x/repo/src/interlock/adapters/openvino.py", line 1324, in _stop_session\n'
+                '    if request.model != sess["model"]:\n'
+                "AttributeError: 'dict' object has no attribute 'model'\n"
+            )
+            self.assertEqual(rra.classify_failure(1, dict_arg_attr, False), "discard_bad_harness")
+
+            real_target_none_deref = (
+                'Traceback (most recent call last):\n'
+                '  File "/tmp/repro_verify_x/repo/test_repro_candidate.py", line 12, in test_empty\n'
+                '    parse_session(None)\n'
+                '  File "/tmp/repro_verify_x/repo/src/pkg/core.py", line 42, in parse_session\n'
+                '    return obj.strip()\n'
+                "AttributeError: 'NoneType' object has no attribute 'strip'\n"
+            )
+            self.assertEqual(rra.classify_failure(1, real_target_none_deref, False), "verified_repro")
+
+            msgs = rra.build_prompt(s_rows[0])
+            self.assertIn("def compute_hot(x)", msgs[1]["content"])
+            self.assertIn("tests/test_hot.py", msgs[1]["content"])
+            self.assertIn("nvidia-smi", msgs[0]["content"])
 
             # 2. Verify --dry through shipped colab-runner CLI
             dry_dir = root / "repro-dry"
