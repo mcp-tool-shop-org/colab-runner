@@ -237,13 +237,8 @@ def build_prompt(slice_row: dict[str, Any]) -> list[dict[str, str]]:
     return [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}]
 
 
-def generate_candidates_gpu(
-    slices: list[dict[str, Any]],
-    model_id: str,
-    candidates_per_slice: int,
-    max_new_tokens: int,
-) -> dict[str, list[str]]:
-    """Run Apache-2.0 open-weight coder inference on GPU (`L4` / `A100`)."""
+def load_gpu_model(model_id: str) -> tuple[Any, Any]:
+    """Load an Apache-2.0 open-weight coder model on GPU without requiring `accelerate`."""
     import torch  # type: ignore[import-not-found]
     from transformers import AutoModelForCausalLM, AutoTokenizer  # type: ignore[import-not-found]
 
@@ -251,34 +246,42 @@ def generate_candidates_gpu(
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
         torch_dtype=torch.bfloat16,
-        device_map="auto",
         trust_remote_code=False,
-    )
+    ).to("cuda")
     model.eval()
+    return tok, model
 
-    results: dict[str, list[str]] = {}
-    for row in slices:
-        messages = build_prompt(row)
-        prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        enc = tok(prompt, return_tensors="pt").to(model.device)
-        cands: list[str] = []
-        for idx in range(candidates_per_slice):
-            do_sample = idx > 0
-            gen_kwargs: dict[str, Any] = {
-                "max_new_tokens": max_new_tokens,
-                "do_sample": do_sample,
-                "pad_token_id": tok.eos_token_id,
-            }
-            if do_sample:
-                gen_kwargs["temperature"] = 0.4
-                gen_kwargs["top_p"] = 0.9
-            with torch.no_grad():
-                out = model.generate(**enc, **gen_kwargs)
-            new_tokens = out[0][enc["input_ids"].shape[1]:]
-            text = tok.decode(new_tokens, skip_special_tokens=True)
-            cands.append(extract_code_block(text))
-        results[row["slice_id"]] = cands
-    return results
+
+def generate_slice_candidates_gpu(
+    row: dict[str, Any],
+    tok: Any,
+    model: Any,
+    candidates_per_slice: int,
+    max_new_tokens: int,
+) -> list[str]:
+    """Generate candidate failing repro tests for one slice on GPU (`L4` / `A100`)."""
+    import torch  # type: ignore[import-not-found]
+
+    messages = build_prompt(row)
+    prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    enc = tok(prompt, return_tensors="pt").to(model.device)
+    cands: list[str] = []
+    for idx in range(candidates_per_slice):
+        do_sample = idx > 0
+        gen_kwargs: dict[str, Any] = {
+            "max_new_tokens": max_new_tokens,
+            "do_sample": do_sample,
+            "pad_token_id": tok.eos_token_id,
+        }
+        if do_sample:
+            gen_kwargs["temperature"] = 0.4
+            gen_kwargs["top_p"] = 0.9
+        with torch.no_grad():
+            out = model.generate(**enc, **gen_kwargs)
+        new_tokens = out[0][enc["input_ids"].shape[1]:]
+        text = tok.decode(new_tokens, skip_special_tokens=True)
+        cands.append(extract_code_block(text))
+    return cands
 
 
 def deterministic_local_cpu_candidates(slices: list[dict[str, Any]]) -> dict[str, list[str]]:
@@ -437,12 +440,18 @@ def main(argv: list[str] | None = None) -> int:
     repros_dir.mkdir(parents=True, exist_ok=True)
     (repros_dir / ".keep").write_text("", encoding="utf-8")
 
+    tok: Any = None
+    model: Any = None
+    cand_map: dict[str, list[str]] = {}
     if args.mode == "local-cpu":
         model_label = "deterministic-local-cpu-smoke"
         cand_map = deterministic_local_cpu_candidates(rows)
     else:
         model_label = args.model
-        cand_map = generate_candidates_gpu(rows, args.model, args.candidates_per_slice, args.max_new_tokens)
+        print(f"LOADING_MODEL model={model_label}", flush=True)
+        tok, model = load_gpu_model(args.model)
+        (progress_dir / "slice_000").write_text(f"1 model_loaded {model_label}\n", encoding="utf-8")
+        print(f"MODEL_LOADED model={model_label} elapsed_s={round(time.monotonic() - t0, 2)}", flush=True)
 
     discards: dict[str, int] = {}
     verified: list[dict[str, Any]] = []
@@ -450,7 +459,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for idx, row in enumerate(rows, 1):
         sid = row["slice_id"]
-        cands = cand_map.get(sid) or []
+        if args.mode == "local-cpu":
+            cands = cand_map.get(sid) or []
+        else:
+            cands = generate_slice_candidates_gpu(row, tok, model, args.candidates_per_slice, args.max_new_tokens)
         slice_verified = 0
         for c_idx, code in enumerate(cands, 1):
             candidates_total += 1
@@ -485,12 +497,32 @@ def main(argv: list[str] | None = None) -> int:
             f"1 {sid} {row['path']} verified={slice_verified}\n",
             encoding="utf-8",
         )
+        # Flush incremental outputs after every slice so partial salvage preserves all completed findings.
+        funnel_now = {
+            "mode": args.mode,
+            "model": model_label,
+            "target": str(target_src),
+            "slices_inspected": idx,
+            "slices_total": len(rows),
+            "candidates_total": candidates_total,
+            "verified_repros": len(verified),
+            "discards": discards,
+            "elapsed_s": round(time.monotonic() - t0, 3),
+        }
+        Path("audit_funnel.json").write_text(json.dumps(funnel_now, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        Path("verified_repros.json").write_text(json.dumps(verified, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"SLICE_DONE {idx}/{len(rows)} sid={sid} path={row['path']} "
+            f"verified={slice_verified} total_verified={len(verified)}",
+            flush=True,
+        )
 
     funnel = {
         "mode": args.mode,
         "model": model_label,
         "target": str(target_src),
         "slices_inspected": len(rows),
+        "slices_total": len(rows),
         "candidates_total": candidates_total,
         "verified_repros": len(verified),
         "discards": discards,
