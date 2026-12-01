@@ -202,7 +202,8 @@ class LogLevelTest(unittest.TestCase):
                 if level == "quiet":
                     self.assertEqual(len(lines), 2, err)  # only the error and its hint
                 if has_log:
-                    self.assertIn("hf_[REDACTED]", next(ln for ln in lines if ln.startswith("start attempt 1")))
+                    # Issue #19: HF_TOKEN=<value> is redacted whole by the extra hf_token_env family.
+                    self.assertIn("HF_TOKEN=[REDACTED]", next(ln for ln in lines if ln.startswith("start attempt 1")))
                 if has_poll:
                     self.assertIn("Bearer [REDACTED]", next(ln for ln in lines if ln.startswith("poll ok:")))
                 if has_tb:

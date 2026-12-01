@@ -567,7 +567,8 @@ class BinaryDownloadScrubTest(unittest.TestCase):
         fake_png = self.root / "actually_text.png"
         fake_png.write_text("HF_TOKEN=" + self.t["hf"] + "\n", encoding="utf-8")
         scrub_local(fake_png)
-        self.assertEqual(fake_png.read_text(encoding="utf-8"), "HF_TOKEN=hf_[REDACTED]\n")
+        # Issue #19: the HF_TOKEN=<value> family redacts the whole value (on top of the library's own hf_ pattern).
+        self.assertEqual(fake_png.read_text(encoding="utf-8"), "HF_TOKEN=[REDACTED]\n")
         # A .txt containing a NUL byte without tokens is treated as binary and left byte-identical.
         fake_txt = self.root / "actually_binary.txt"
         raw = b"row1\x00row2\r\n"
@@ -1098,6 +1099,212 @@ class BareQuarantineTest(unittest.TestCase):
             self.assertEqual(scrub("err at /opt/custom_runner_home/bin/colab"), "err at ~/bin/colab")
         with mock.patch.dict(os.environ, {"HOME": tempfile.gettempdir()}):
             self.assertIn(tempfile.gettempdir(), scrub_home_paths(tempfile.gettempdir() + "/keep"))
+
+
+def fake_extra_tokens() -> dict:
+    """Issue #19: one synthetic value per extra family, built at run time (no token is a literal in this repo)."""
+    alnum = string.ascii_letters + string.digits
+
+    def pick(seed, n, extra=""):
+        chars = alnum + extra
+        return "".join(chars[(seed * 7 + i * 13) % len(chars)] for i in range(n))
+
+    return {
+        "ya29": "ya29." + pick(21, 120, "._-"),
+        "refresh": "1//" + pick(22, 60, "._-"),
+        "jwt": "eyJ" + pick(23, 40, "-_") + "." + "eyJ" + pick(24, 40, "-_") + "." + pick(25, 40, "-_"),
+        "hf_env": pick(26, 24, "-_"),  # an HF_TOKEN=<value> value that does NOT start with "hf_"
+        "ghp": "ghp_" + pick(27, 30),
+        "github_pat": "github_pat_" + pick(28, 30),
+    }
+
+
+def extra_leak_lines(t: dict) -> list[str]:
+    """Lines that carry every extra-family token the way a CLI or a job would print it."""
+    return [
+        "refreshing with access_token_kind=oauth " + t["ya29"],
+        "stored refresh token " + t["refresh"],
+        "Authorization: Bearer " + t["jwt"],
+        "loading with HF_TOKEN=" + t["hf_env"],
+        "gh cli using " + t["ghp"],
+        "gh cli using " + t["github_pat"],
+    ]
+
+
+def extra_secret_parts(t: dict) -> list[str]:
+    """What must never be seen after scrubbing (the prefixes `ya29.` and `1//` are kept, by design)."""
+    return [t["ya29"][len("ya29."):], t["refresh"][len("1//"):], t["jwt"], t["hf_env"], t["ghp"], t["github_pat"]]
+
+
+class ExtraTokenFamiliesTest(unittest.TestCase):
+    """Issue #19: four extra token families layered on top of the vendored library's own scrub (never editing
+    launch_guards.py): Google OAuth access/refresh tokens, JWTs, HF_TOKEN=<value> assignments, and GitHub tokens
+    (classic ghp_/gho_/ghu_/ghs_/ghr_ and fine-grained github_pat_). Covers text scrubbing, binary download
+    quarantine, CLI output scrubbing, and VM-side `_scrub_source()` scrubbing."""
+
+    def setUp(self):
+        self.t = fake_extra_tokens()
+
+    # -- text scrubbing (scrub, scrub_tokens, scrub_extra_tokens) -------------------------------------------------
+    def test_scrub_tokens_redacts_every_extra_family(self):
+        from colab_runner.colab_cli import scrub_tokens
+
+        for line in extra_leak_lines(self.t):
+            cleaned = scrub_tokens(line)
+            self.assertIn("[REDACTED]", cleaned, line)
+        joined = "\n".join(scrub_tokens(ln) for ln in extra_leak_lines(self.t))
+        for v in extra_secret_parts(self.t):
+            self.assertNotIn(v, joined)
+
+    def test_scrub_keeps_the_ya29_and_refresh_prefixes(self):
+        from colab_runner.colab_cli import scrub_tokens
+
+        self.assertEqual(scrub_tokens("tok=" + self.t["ya29"]), "tok=ya29.[REDACTED]")
+        self.assertEqual(scrub_tokens("tok=" + self.t["refresh"]), "tok=1//[REDACTED]")
+
+    def test_scrub_redacts_the_jwt_whole(self):
+        from colab_runner.colab_cli import scrub_tokens
+
+        cleaned = scrub_tokens("Authorization: Bearer " + self.t["jwt"])
+        self.assertNotIn(self.t["jwt"], cleaned)
+        self.assertIn("[REDACTED]", cleaned)
+
+    def test_scrub_keeps_the_hf_token_env_prefix_and_redacts_the_value(self):
+        from colab_runner.colab_cli import scrub_tokens
+
+        self.assertEqual(
+            scrub_tokens("loading with HF_TOKEN=" + self.t["hf_env"] + " now"),
+            "loading with HF_TOKEN=[REDACTED] now",
+        )
+
+    def test_scrub_redacts_github_tokens_and_fine_grained_pats(self):
+        from colab_runner.colab_cli import scrub_tokens
+
+        self.assertEqual(scrub_tokens("x=" + self.t["ghp"] + " y"), "x=[REDACTED] y")
+        self.assertEqual(scrub_tokens("x=" + self.t["github_pat"] + " y"), "x=[REDACTED] y")
+
+    def test_scrub_also_strips_home_paths_alongside_the_extra_families(self):
+        from colab_runner.colab_cli import scrub
+
+        line = "HF_TOKEN=" + self.t["hf_env"] + " at /home/someone/proj"
+        cleaned = scrub(line)
+        self.assertNotIn(self.t["hf_env"], cleaned)
+        self.assertNotIn("/home/someone", cleaned)
+        self.assertIn("~", cleaned)
+
+    # -- CLI output scrubbing (Colab.run out/err) ------------------------------------------------------------------
+    def test_every_cli_out_and_err_is_scrubbed_for_the_extra_families(self):
+        t = self.t
+        code = "import sys\nfor ln in %r:\n    print(ln)\n    print(ln, file=sys.stderr)\nsys.exit(3)\n" % (
+            extra_leak_lines(t),
+        )
+        res = Colab([sys.executable, "-c", code]).run([], 30)
+        self.assertEqual(res.rc, 3)
+        for v in extra_secret_parts(t):
+            self.assertNotIn(v, res.out)
+            self.assertNotIn(v, res.err)
+        self.assertIn("[REDACTED]", res.out)
+
+    def test_a_downloaded_text_file_is_scrubbed_in_place_for_the_extra_families(self):
+        t = self.t
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "cli.py"
+            cli.write_text("import sys\nopen(sys.argv[-1], 'w').write(%r)\n" % (
+                "\n".join(extra_leak_lines(t)) + "\n",
+            ))
+            local = Path(tmp) / "got.log"
+            res = Colab([sys.executable, str(cli)]).download("s", "/content/x.log", str(local), 30)
+            self.assertTrue(res.ok)
+            text = local.read_text()
+        for v in extra_secret_parts(t):
+            self.assertNotIn(v, text)
+        self.assertEqual(text.count("[REDACTED]"), 6)
+
+    # -- binary download quarantine --------------------------------------------------------------------------------
+    def test_binary_token_hit_catches_every_extra_family(self):
+        from colab_runner.colab_cli import binary_token_hit
+
+        head = BinaryDownloadScrubTest.PNG_HEAD
+        names = {
+            "ya29": self.t["ya29"],
+            "google_refresh_token": self.t["refresh"],
+            "jwt": self.t["jwt"],
+            "hf_token_env": "HF_TOKEN=" + self.t["hf_env"],
+            "github_token": self.t["ghp"],
+            "github_pat": self.t["github_pat"],
+        }
+        for name, marker in names.items():
+            with self.subTest(name=name):
+                data = head + ("meta=" + marker).encode("ascii") + b"\x00end"
+                self.assertEqual(binary_token_hit(data), name)
+
+    def test_png_with_an_extra_family_token_is_refused_and_quarantined_unchanged(self):
+        from colab_runner.colab_cli import BinaryDownloadRefused
+
+        t = self.t
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = BinaryDownloadScrubTest.PNG_HEAD + b"note=" + t["ghp"].encode("ascii") + b"\x00IEND"
+            cli = root / "dl.py"
+            cli.write_text("import pathlib, sys\npathlib.Path(sys.argv[-1]).write_bytes(%r)\n" % (raw,))
+            out_dir = root / "out"
+            out_dir.mkdir()
+            target = out_dir / "render.png"
+            qdir = out_dir.parent / "out.quarantine"
+            colab = Colab([sys.executable, str(cli)], quarantine_dir=qdir)
+            colab._base_dir = out_dir
+            with self.assertRaises(BinaryDownloadRefused) as cm:
+                colab.download("s", "/content/render.png", str(target), 30)
+            self.assertEqual(cm.exception.code, "BINARY_DOWNLOAD_TOKEN")
+            self.assertEqual(cm.exception.quarantined[0]["pattern"], "github_token")
+            self.assertFalse(target.exists())
+            qfile = qdir / "render.png"
+            self.assertEqual(qfile.read_bytes(), raw)
+
+    # -- VM-side scrubbing (runner._scrub_source(), exported from colab_cli.EXTRA_TOKEN_PATTERNS) -------------------
+    def test_scrub_source_carries_the_extra_families_and_the_vm_cells_scrub_with_them(self):
+        from colab_runner.colab_cli import EXTRA_TOKEN_PATTERNS
+        from colab_runner.runner import cell_source
+
+        source = cell_source("poll")
+        for _name, pattern, _repl in EXTRA_TOKEN_PATTERNS:
+            self.assertIn(repr(pattern.pattern), source)
+        t = self.t
+        with tempfile.TemporaryDirectory() as tmp:
+            vm = VmLog(tmp)
+            vm.write(("\n".join(extra_leak_lines(t)) + "\n").encode())
+            _, lines = vm.poll(0)
+        joined = "\n".join(lines)
+        for v in extra_secret_parts(t):
+            self.assertNotIn(v, joined)
+        self.assertIn("[REDACTED]", joined)
+
+    def test_resident_run_scrubs_the_extra_families_end_to_end(self):
+        """The full Runner path (poll record + job log) never carries an extra-family token, VM-side scrub included."""
+        t = self.t
+
+        class ExtraLeakingColab(FakeColab):
+            def __init__(self, **kw):
+                super().__init__(**kw)
+                self.log_lines = extra_leak_lines(t)
+
+        def polls(n, env):
+            return rec(rc=1 if n >= 2 else None, step="HF_TOKEN=" + t["hf_env"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            colab = ExtraLeakingColab(polls=polls)
+            log: list[str] = []
+            runner, _ = make(colab, tmp, log=log.append)
+            res = runner.run(script="/content/x.sh", wall_s=3600)
+            self.assertEqual(res.reason, "failed")
+            run_log = (runner.out_dir / "job.run.out").read_text(encoding="utf-8")
+            result_text = (runner.out_dir / "runner_result.json").read_text(encoding="utf-8")
+            for v in extra_secret_parts(t):
+                self.assertNotIn(v, run_log)
+                self.assertNotIn(v, result_text)
+                self.assertNotIn(v, "\n".join(log))
+            self.assertIn("[REDACTED]", run_log)
+            self.assertIn("HF_TOKEN=[REDACTED]", result_text)
 
 
 if __name__ == "__main__":
