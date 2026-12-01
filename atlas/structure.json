@@ -2430,7 +2430,8 @@
             "tests/test_tokens.py"
           ],
           "names": [
-            "examples/merchant_league_seats/run_seats.py"
+            "examples/merchant_league_seats/run_seats.py",
+            "examples/repo_repro_audit/slice_repo.py"
           ],
           "path": "tests/test_worked_example.py",
           "testFramework": "unittest"
@@ -2932,8 +2933,8 @@
   ],
   "engine": "1.26.0",
   "generatedFrom": {
-    "commit": "f0bc64ac1d90db907fc0ced818fea21743e2fae1",
-    "tracked": 104
+    "commit": "cc691814f338c1a693aa1959e26d63383145ee67",
+    "tracked": 110
   },
   "landings": [
     {
@@ -3285,6 +3286,50 @@
     {
       "readers": [
         {
+          "by": "examples/repo_repro_audit/README.md",
+          "call": "--spec",
+          "confidence": "text"
+        }
+      ],
+      "target": "examples/repo_repro_audit/colab-window.toml",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "examples/repo_repro_audit/colab-window.toml",
+          "call": "configuration",
+          "confidence": "config"
+        }
+      ],
+      "target": "examples/repo_repro_audit/run_repro_audit.py",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "examples/repo_repro_audit/colab-window.toml",
+          "call": "configuration",
+          "confidence": "config"
+        }
+      ],
+      "target": "examples/repo_repro_audit/sample_target",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "examples/repo_repro_audit/colab-window.toml",
+          "call": "configuration",
+          "confidence": "config"
+        }
+      ],
+      "target": "examples/repo_repro_audit/slice_repo.py",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
           "by": "examples/multi_pool_queue.toml",
           "call": "configuration",
           "confidence": "config"
@@ -3319,6 +3364,28 @@
       ],
       "target": "examples/tpu_v6e_batched_eval/run_tpu_eval.py",
       "writers": []
+    },
+    {
+      "readers": [],
+      "target": "progress",
+      "tracked": false,
+      "writers": [
+        {
+          "by": "examples/repo_repro_audit/run_repro_audit.py",
+          "confidence": "ast"
+        }
+      ]
+    },
+    {
+      "readers": [],
+      "target": "repros",
+      "tracked": false,
+      "writers": [
+        {
+          "by": "examples/repo_repro_audit/run_repro_audit.py",
+          "confidence": "ast"
+        }
+      ]
     },
     {
       "readers": [
@@ -3397,7 +3464,10 @@
   "overlaps": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 25,
+  "testFiles": 26,
+  "testsNotRun": [
+    "examples/repo_repro_audit/sample_target/test_baseline.py"
+  ],
   "unassigned": [
     {
       "hash": "c6faf5b3868e749cca1fdd02529daa4f63fe7207c674d8cb2c8b1ef2a47a730a",
@@ -3544,6 +3614,125 @@
       ],
       "hash": "6e1a837fe312c4efafe4d58fbbdfe0808f4916c6b19a6734a19f7e5fd0c1f2d7",
       "path": "examples/quiet_setup_per_unit/run_units.py"
+    },
+    {
+      "hash": "0a47d190a1dd8c8e7d5067977245f9c1f541f83c950e0622d41fb35a6a62669c",
+      "path": "examples/repo_repro_audit/README.md"
+    },
+    {
+      "hash": "1bd9a1bfa0016cfa82bcf748738c92af4b6bbf40dfc9c063b7316315b06a6594",
+      "path": "examples/repo_repro_audit/colab-window.toml"
+    },
+    {
+      "exports": [
+        "anti_cheese_check",
+        "build_prompt",
+        "classify_failure",
+        "deterministic_local_cpu_candidates",
+        "extract_code_block",
+        "generate_candidates_gpu",
+        "load_or_build_slices",
+        "main",
+        "run_baseline_check",
+        "scrubbed_subprocess_env",
+        "verify_candidate",
+        "write_summary_md"
+      ],
+      "failurePaths": [
+        {
+          "in": "_prepare_target_tree",
+          "kind": "raise",
+          "line": 131
+        },
+        {
+          "in": "run_baseline_check",
+          "kind": "except",
+          "line": 150
+        },
+        {
+          "in": "verify_candidate",
+          "kind": "except",
+          "line": 202
+        },
+        {
+          "in": "verify_candidate",
+          "kind": "except",
+          "line": 206
+        },
+        {
+          "kind": "raise",
+          "line": 497
+        }
+      ],
+      "hash": "b92307ef3082393f5b4c6dafd1724ef4c70840a399d680f305e1933985c36175",
+      "importsFiles": [
+        "examples/repo_repro_audit/slice_repo.py"
+      ],
+      "path": "examples/repo_repro_audit/run_repro_audit.py"
+    },
+    {
+      "exports": [
+        "clamp_rate",
+        "split_evenly"
+      ],
+      "failurePaths": [
+        {
+          "in": "clamp_rate",
+          "kind": "raise",
+          "line": 14
+        },
+        {
+          "in": "split_evenly",
+          "kind": "raise",
+          "line": 21
+        },
+        {
+          "in": "split_evenly",
+          "kind": "raise",
+          "line": 23
+        }
+      ],
+      "hash": "196a63f370ccd31c15d37f3c99853452bd00d66898237b71acc8bb06af8fb2f3",
+      "path": "examples/repo_repro_audit/sample_target/ledger.py"
+    },
+    {
+      "hash": "3d94845a8d087db7a2e34745b4a16893a91b7feceaae08bef87396cb305b97d5",
+      "importsFiles": [
+        "examples/repo_repro_audit/sample_target/ledger.py"
+      ],
+      "path": "examples/repo_repro_audit/sample_target/test_baseline.py",
+      "testFramework": "unittest"
+    },
+    {
+      "exports": [
+        "extract_symbols",
+        "is_test_path",
+        "main",
+        "slice_repository"
+      ],
+      "failurePaths": [
+        {
+          "in": "_load_atlas_untested",
+          "kind": "except",
+          "line": 74
+        },
+        {
+          "in": "extract_symbols",
+          "kind": "except",
+          "line": 97
+        },
+        {
+          "in": "slice_repository",
+          "kind": "except",
+          "line": 165
+        },
+        {
+          "kind": "raise",
+          "line": 241
+        }
+      ],
+      "hash": "391da25386f3ea005cc04689762e51c99e64a305c3375bb44d1cb70c19367fef",
+      "path": "examples/repo_repro_audit/slice_repo.py"
     },
     {
       "hash": "1b942c999926cb5dc626ab4ac3a3468375e1eae137bded65b0e6da77b79eab47",
