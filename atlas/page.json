@@ -17,30 +17,80 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 0,
-      "changed": 17,
+      "added": 4,
+      "changed": 13,
       "moved": 0,
-      "parts": 3,
+      "parts": 2,
       "removed": 0
     },
     "items": [
       {
+        "kind": "landing",
+        "sentence": "examples/quiet_setup_per_unit/colab-window.toml is now read by examples/quiet_setup_per_unit/README.md.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/colab-window.toml",
+          "examples/quiet_setup_per_unit/README.md"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "examples/quiet_setup_per_unit/quiet_setup.sh is now read by examples/quiet_setup_per_unit/colab-window.toml.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/quiet_setup.sh",
+          "examples/quiet_setup_per_unit/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "examples/quiet_setup_per_unit/run_units.py is now read by examples/quiet_setup_per_unit/colab-window.toml.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/run_units.py",
+          "examples/quiet_setup_per_unit/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/quiet_setup_per_unit/README.md is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/README.md"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/quiet_setup_per_unit/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/quiet_setup_per_unit/quiet_setup.sh is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/quiet_setup_per_unit/quiet_setup.sh"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "And 1 more new file that belongs to no part.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-11-27; 17 files changed content.",
+        "sentence": "4 files added and 13 changed content, across 2 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "d96e285131b12076f9bb0c8920b6488ea094edcc",
-      "generatedAt": "2026-11-27T03:09:55.503Z"
+      "commit": "c68ba9f9f3c3246885dca553d537d4c64e64c833",
+      "generatedAt": "2026-11-27T06:35:41.016Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
     {
-      "a": "colab_runner/errors.py",
+      "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
-      "either": 8,
+      "either": 10,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -50,17 +100,63 @@
         "colab_runner"
       ],
       "relation": "inside",
+      "shared": 7
+    },
+    {
+      "a": "colab_runner/launcher.py",
+      "b": "tests/test_cards_and_manifest.py",
+      "either": 8,
+      "partLabels": [
+        "colab_runner",
+        "tests"
+      ],
+      "parts": [
+        "colab_runner",
+        "tests"
+      ],
+      "relation": "b-imports-a",
+      "shared": 5
+    },
+    {
+      "a": "tests/test_cards_and_manifest.py",
+      "b": "tests/test_launcher.py",
+      "either": 7,
+      "partLabels": [
+        "tests",
+        "tests"
+      ],
+      "parts": [
+        "tests",
+        "tests"
+      ],
+      "relation": "inside",
+      "shared": 4
+    },
+    {
+      "a": "colab_runner/errors.py",
+      "b": "tests/test_launcher.py",
+      "either": 8,
+      "partLabels": [
+        "colab_runner",
+        "tests"
+      ],
+      "parts": [
+        "colab_runner",
+        "tests"
+      ],
+      "relation": "b-imports-a",
       "shared": 4
     }
   ],
   "changesTogetherNote": [
+    "1 file changed together with its own test, as expected.",
     "Confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.",
     "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
   ],
-  "changesTogetherWithTests": 0,
-  "commit": "c68ba9f9f3c3246885dca553d537d4c64e64c833",
+  "changesTogetherWithTests": 1,
+  "commit": "b77f3fb7dde9a56d091ae6da55ab630e79f36bb6",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (40 files), JavaScript (3), CSS (2), TypeScript (2), Astro (1) and shell (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (41 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
@@ -171,13 +267,13 @@
   "edges": [],
   "engine": "1.26.0",
   "generated": [],
-  "generatedAt": "2026-11-27T06:35:41.016Z",
+  "generatedAt": "2026-12-01T05:16:44.253Z",
   "limits": [
-    "6 writes and 11 reads use paths built at run time and are not named here.",
+    "6 writes and 14 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",
-    "15 writes and 18 reads go to a path their caller passes, not to this repository.",
+    "16 writes and 17 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
-    "25 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 22 more.",
+    "29 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 26 more.",
     "Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions."
   ],
   "mainDoor": ".github/workflows/ci.yml",

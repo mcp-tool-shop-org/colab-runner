@@ -1,14 +1,21 @@
 # colab-runner: how it works
 
-Mapped at 2026-11-27 from commit c68ba9f by Atlas 1.26.0.
+Mapped at 2026-12-01 from commit b77f3fb by Atlas 1.26.0.
 
 ## What this is
 
-4 parts, mostly Python (40 files), JavaScript (3), CSS (2), TypeScript (2), Astro (1) and shell (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
+4 parts, mostly Python (41 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-11-27 (d96e285)
+## What changed since 2026-11-27 (c68ba9f)
 
-Nothing structural changed since 2026-11-27; 17 files changed content.
+- examples/quiet_setup_per_unit/colab-window.toml is now read by examples/quiet_setup_per_unit/README.md.
+- examples/quiet_setup_per_unit/quiet_setup.sh is now read by examples/quiet_setup_per_unit/colab-window.toml.
+- examples/quiet_setup_per_unit/run_units.py is now read by examples/quiet_setup_per_unit/colab-window.toml.
+- examples/quiet_setup_per_unit/README.md is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/quiet_setup_per_unit/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/quiet_setup_per_unit/quiet_setup.sh is new and belongs to no part, so atlas check fails on it against the previous map.
+- And 1 more new file that belongs to no part.
+- 4 files added and 13 changed content, across 2 parts.
 
 ## What comes in
 
@@ -38,7 +45,12 @@ CI writes only to site/audit-report.json, which is not tracked.
 
 ## What tends to change together
 
-- **colab_runner/errors.py** and **colab_runner/runner.py** changed together in 4 of 8 commits, inside the colab_runner part.
+- **colab_runner/colab_cli.py** and **colab_runner/runner.py** changed together in 7 of 10 commits, inside the colab_runner part.
+- **colab_runner/launcher.py** and **tests/test_cards_and_manifest.py** changed together in 5 of 8 commits, and the tests part imports the colab_runner part.
+- **tests/test_cards_and_manifest.py** and **tests/test_launcher.py** changed together in 4 of 7 commits, inside the tests part.
+- **colab_runner/errors.py** and **tests/test_launcher.py** changed together in 4 of 8 commits, and the tests part imports the colab_runner part.
+
+1 file changed together with its own test, as expected.
 
 Confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.
 
@@ -70,11 +82,11 @@ CI runs no code this map can follow; it only checks code, so there is no path of
 
 ## What this map cannot see
 
-- 6 writes and 11 reads use paths built at run time and are not named here.
+- 6 writes and 14 reads use paths built at run time and are not named here.
 - 1 write goes to places this repository does not track, so it is not listed as generated.
-- 15 writes and 18 reads go to a path their caller passes, not to this repository.
+- 16 writes and 17 reads go to a path their caller passes, not to this repository.
 - 1 write goes to a temporary directory or a path its caller passes, not to this repository.
-- 25 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 22 more.
+- 29 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 26 more.
 - Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.
