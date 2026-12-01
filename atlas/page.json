@@ -17,8 +17,8 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 4,
-      "changed": 13,
+      "added": 2,
+      "changed": 7,
       "moved": 0,
       "parts": 2,
       "removed": 0
@@ -26,63 +26,21 @@
     "items": [
       {
         "kind": "landing",
-        "sentence": "examples/quiet_setup_per_unit/colab-window.toml is now read by examples/quiet_setup_per_unit/README.md.",
+        "sentence": "tests/fake_colab.py is now also read by tests/test_watcher.py.",
         "subjects": [
-          "examples/quiet_setup_per_unit/colab-window.toml",
-          "examples/quiet_setup_per_unit/README.md"
+          "tests/fake_colab.py",
+          "tests/test_watcher.py"
         ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "examples/quiet_setup_per_unit/quiet_setup.sh is now read by examples/quiet_setup_per_unit/colab-window.toml.",
-        "subjects": [
-          "examples/quiet_setup_per_unit/quiet_setup.sh",
-          "examples/quiet_setup_per_unit/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "examples/quiet_setup_per_unit/run_units.py is now read by examples/quiet_setup_per_unit/colab-window.toml.",
-        "subjects": [
-          "examples/quiet_setup_per_unit/run_units.py",
-          "examples/quiet_setup_per_unit/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/quiet_setup_per_unit/README.md is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/quiet_setup_per_unit/README.md"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/quiet_setup_per_unit/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/quiet_setup_per_unit/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/quiet_setup_per_unit/quiet_setup.sh is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/quiet_setup_per_unit/quiet_setup.sh"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "And 1 more new file that belongs to no part.",
-        "subjects": []
       },
       {
         "kind": "counts",
-        "sentence": "4 files added and 13 changed content, across 2 parts.",
+        "sentence": "2 files added and 7 changed content, across 2 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "c68ba9f9f3c3246885dca553d537d4c64e64c833",
-      "generatedAt": "2026-11-27T06:35:41.016Z"
+      "commit": "b77f3fb7dde9a56d091ae6da55ab630e79f36bb6",
+      "generatedAt": "2026-12-01T05:16:44.253Z"
     },
     "unchanged": false
   },
@@ -90,7 +48,7 @@
     {
       "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
-      "either": 10,
+      "either": 12,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -100,7 +58,22 @@
         "colab_runner"
       ],
       "relation": "inside",
-      "shared": 7
+      "shared": 8
+    },
+    {
+      "a": "colab_runner/colab_cli.py",
+      "b": "tests/test_tokens.py",
+      "either": 8,
+      "partLabels": [
+        "colab_runner",
+        "tests"
+      ],
+      "parts": [
+        "colab_runner",
+        "tests"
+      ],
+      "relation": "b-imports-a",
+      "shared": 5
     },
     {
       "a": "colab_runner/launcher.py",
@@ -133,19 +106,19 @@
       "shared": 4
     },
     {
-      "a": "colab_runner/errors.py",
-      "b": "tests/test_launcher.py",
-      "either": 8,
+      "a": "colab_runner/colab_cli.py",
+      "b": "colab_runner/errors.py",
+      "either": 10,
       "partLabels": [
         "colab_runner",
-        "tests"
+        "colab_runner"
       ],
       "parts": [
         "colab_runner",
-        "tests"
+        "colab_runner"
       ],
-      "relation": "b-imports-a",
-      "shared": 4
+      "relation": "inside",
+      "shared": 5
     }
   ],
   "changesTogetherNote": [
@@ -154,9 +127,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "b77f3fb7dde9a56d091ae6da55ab630e79f36bb6",
+  "commit": "35d10132bc65be6ae3b6312492d81f66505a91e4",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (41 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (43 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
@@ -174,7 +147,7 @@
         {
           "boundary": "colab_runner",
           "depth": 0,
-          "files": 17
+          "files": 18
         },
         {
           "boundary": "root",
@@ -184,7 +157,7 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 22
+          "files": 23
         }
       ],
       "runs": [
@@ -196,7 +169,7 @@
         "tests/"
       ],
       "runsCount": 6,
-      "runsMore": 25,
+      "runsMore": 26,
       "sends": [
         "uploads coverage to Codecov"
       ],
@@ -267,11 +240,11 @@
   "edges": [],
   "engine": "1.26.0",
   "generated": [],
-  "generatedAt": "2026-12-01T05:16:44.253Z",
+  "generatedAt": "2026-12-01T11:08:18.046Z",
   "limits": [
-    "6 writes and 14 reads use paths built at run time and are not named here.",
+    "6 writes and 15 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",
-    "16 writes and 17 reads go to a path their caller passes, not to this repository.",
+    "16 writes and 18 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
     "29 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 26 more.",
     "Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions."
@@ -292,9 +265,9 @@
   "startNote": "CI runs no code this map can follow; it only checks code, so there is no path of files to read in order.",
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 23,
+  "testFiles": 24,
   "testedBy": {
-    "colab_runner": 19
+    "colab_runner": 20
   },
   "testedCodeParts": 1,
   "unnamedWrites": 6,

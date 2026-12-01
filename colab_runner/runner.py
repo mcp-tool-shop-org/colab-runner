@@ -281,6 +281,7 @@ class Runner:
         self.log = lambda s: log(scrub(s))  # nothing reaches the log unscrubbed
         self.trace = lambda s: trace(scrub(s))  # one line per poll (the CLI's --verbose), scrubbed the same way
         self._resident = None
+        self._detach_watcher_proc = None
         self._cleanup_signals: list[int] = []
         self._phase = "idle"
         self._res = RunResult("error")
@@ -573,6 +574,18 @@ class Runner:
         if not self._oom_seen and any(lg.OOM_KILL_RE.search(ln) for ln in clean):
             self._oom_seen = True
 
+    def _spawn_detach_watcher(self) -> None:
+        """Best-effort: spawning the watcher failing is logged, never raised (it would turn an opt-in safety net
+        into a new way for `run()` to fail)."""
+        try:
+            from colab_runner.watcher import spawn_detached_watcher
+
+            self._detach_watcher_proc = spawn_detached_watcher(os.getpid(), self.out_dir)
+            self.log("detached watcher spawned: pid %s" % self._detach_watcher_proc.pid)
+        except Exception as exc:
+            self._detach_watcher_proc = None
+            self.log("detached watcher not spawned: %s: %s" % (type(exc).__name__, exc))
+
     # -- the run --------------------------------------------------------------------------------------------------
     def run(
         self,
@@ -592,11 +605,17 @@ class Runner:
         opened_monotonic: Optional[float] = None,
         unreachable_polls: int = 10,
         unreachable_s: float = 1800.0,
+        detach_watcher: bool = False,
         extra: Optional[dict[str, Any]] = None,
     ) -> RunResult:
         """`guard` (a SpendGuard, or anything with check(elapsed_s) and seconds_left(elapsed_s), and optionally
         fold_usage(...)) ends the run at the cap and bounds every step by its ceiling. Refusals (Refused) are raised
         before any `colab` call; after that, every end goes through the stop.
+
+        `detach_watcher` (off by default): spawn a detached watcher process (its own session) right after
+        `session_open.json` is written, so a SIGKILL of this process (or of its whole process group) still gets the
+        session stopped. Harmless either way: the watcher never acts while the marker it watches is already gone,
+        which is the case on every normal exit of `run()` (the `finally` below removes it on a confirmed stop).
 
         `extra` (Issue #15): a lane's own metadata, a JSON object (a dict) or None (the default; every caller that
         omits it sees runner_result.json unchanged). A non-dict `extra` is refused by name (LANE_FIELDS_INVALID)
@@ -638,6 +657,8 @@ class Runner:
                 write_json_atomic(
                     self.out_dir / "session_open.json", {"session": self.session, "job": self.job, "content": self.content}
                 )
+                if detach_watcher:
+                    self._spawn_detach_watcher()
                 self._run_body(kit_env, wall_s, guard, progress_stall_s, setup_stall_s, dead_confirm, resident, hold_mode,
                                unreachable_polls, unreachable_s)
             except RunInterrupted as exc:

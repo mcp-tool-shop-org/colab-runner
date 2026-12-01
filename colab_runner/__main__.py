@@ -104,6 +104,11 @@ def _run_parser() -> argparse.ArgumentParser:
     p.add_argument("--pre-open-rate", type=float, help="the account's usage rate read just before the session opened")
     p.add_argument("--pre-open-assignments", type=int, help="the account's active assignments read just before then")
     p.add_argument(
+        "--detach-watcher", action="store_true",
+        help="off by default: spawn a detached watcher (its own session) that stops this run's session if this "
+             "process is killed outright (e.g. SIGKILL) while session_open.json still exists",
+    )
+    p.add_argument(
         "--env", action="append", default=[],
         help="NAME=VALUE, or NAME alone to pass NAME's value from this process's environment, which keeps a secret off "
              "every command line (repeatable). Values reach the VM inside the cell file, never as arguments. "
@@ -242,6 +247,7 @@ def run_command(argv: list[str]) -> int:
             script=args.script, hold_s=args.hold_s, heartbeat_s=args.heartbeat_s, env=env, wall_s=args.wall_s,
             guard=guard, progress_stall_s=args.progress_stall_s, setup_stall_s=args.setup_stall_s,
             resident=args.resident, unreachable_polls=args.unreachable_polls, unreachable_s=args.unreachable_s,
+            detach_watcher=args.detach_watcher,
             extra=extra,
         )
     except Refused as exc:
