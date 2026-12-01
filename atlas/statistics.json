@@ -172,8 +172,8 @@
         "path": "SHIP_GATE.md"
       },
       {
-        "commits": 17,
-        "lines": 338,
+        "commits": 16,
+        "lines": 325,
         "path": "atlas/README.md"
       },
       {
@@ -182,18 +182,18 @@
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 17,
-        "lines": 1011,
+        "commits": 16,
+        "lines": 956,
         "path": "atlas/page.json"
       },
       {
-        "commits": 17,
-        "lines": 3157,
+        "commits": 16,
+        "lines": 3124,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 17,
-        "lines": 10383,
+        "commits": 16,
+        "lines": 9902,
         "path": "atlas/structure.json"
       },
       {
@@ -207,8 +207,8 @@
         "path": "colab_runner/__init__.py"
       },
       {
-        "commits": 13,
-        "lines": 701,
+        "commits": 12,
+        "lines": 677,
         "path": "colab_runner/__main__.py"
       },
       {
@@ -217,13 +217,13 @@
         "path": "colab_runner/cards.py"
       },
       {
-        "commits": 12,
-        "lines": 1100,
+        "commits": 11,
+        "lines": 1046,
         "path": "colab_runner/colab_cli.py"
       },
       {
-        "commits": 10,
-        "lines": 290,
+        "commits": 9,
+        "lines": 287,
         "path": "colab_runner/errors.py"
       },
       {
@@ -247,8 +247,8 @@
         "path": "colab_runner/queue.py"
       },
       {
-        "commits": 16,
-        "lines": 1421,
+        "commits": 15,
+        "lines": 1384,
         "path": "colab_runner/runner.py"
       },
       {
@@ -312,8 +312,8 @@
         "path": "colab_runner/window_lib/remote_runner.py"
       },
       {
-        "commits": 8,
-        "lines": 347,
+        "commits": 7,
+        "lines": 339,
         "path": "docs/reference.md"
       },
       {
@@ -347,23 +347,23 @@
         "path": "examples/merchant_league_seats/wrapper.md"
       },
       {
-        "commits": 2,
-        "lines": 100,
+        "commits": 1,
+        "lines": 50,
         "path": "examples/quiet_setup_per_unit/README.md"
       },
       {
-        "commits": 2,
-        "lines": 82,
+        "commits": 1,
+        "lines": 41,
         "path": "examples/quiet_setup_per_unit/colab-window.toml"
       },
       {
-        "commits": 2,
-        "lines": 98,
+        "commits": 1,
+        "lines": 49,
         "path": "examples/quiet_setup_per_unit/quiet_setup.sh"
       },
       {
-        "commits": 2,
-        "lines": 178,
+        "commits": 1,
+        "lines": 89,
         "path": "examples/quiet_setup_per_unit/run_units.py"
       },
       {
@@ -422,8 +422,8 @@
         "path": "site/src/content/docs/handbook/index.md"
       },
       {
-        "commits": 9,
-        "lines": 165,
+        "commits": 8,
+        "lines": 158,
         "path": "site/src/content/docs/handbook/lanes.md"
       },
       {
@@ -492,8 +492,8 @@
         "path": "tests/test_continuous.py"
       },
       {
-        "commits": 5,
-        "lines": 261,
+        "commits": 4,
+        "lines": 258,
         "path": "tests/test_errors.py"
       },
       {
@@ -537,8 +537,8 @@
         "path": "tests/test_resident.py"
       },
       {
-        "commits": 5,
-        "lines": 1103,
+        "commits": 4,
+        "lines": 906,
         "path": "tests/test_runner.py"
       },
       {
@@ -547,8 +547,8 @@
         "path": "tests/test_scaffold.py"
       },
       {
-        "commits": 8,
-        "lines": 1574,
+        "commits": 7,
+        "lines": 1365,
         "path": "tests/test_tokens.py"
       },
       {
@@ -572,8 +572,8 @@
         "path": "tests/test_window_lib.py"
       },
       {
-        "commits": 5,
-        "lines": 356,
+        "commits": 4,
+        "lines": 264,
         "path": "tests/test_worked_example.py"
       },
       {
@@ -592,9 +592,9 @@
     "level": "low",
     "reason": "fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions"
   },
-  "generatedAt": "2026-12-01T11:08:18.046Z",
+  "generatedAt": "2026-12-01T15:04:28.177Z",
   "generatedFrom": {
-    "commit": "35d10132bc65be6ae3b6312492d81f66505a91e4"
+    "commit": "f5423b1742fa6bb6b8629df79509f4f023c20f55"
   },
   "pairs": [
     {
@@ -928,7 +928,7 @@
     }
   ],
   "parameters": {
-    "appliedChangesetLimit": 24.75,
+    "appliedChangesetLimit": 27.25,
     "changeset": 50,
     "changesetFraction": 0.25,
     "cohesionDrop": 0.2,
@@ -937,8 +937,8 @@
     "floor": "fallen",
     "floorHeld": false,
     "floorTrigger": "both",
-    "headDate": "2026-12-01T06:07:08-05:00",
-    "inScopeFiles": 99,
+    "headDate": "2026-12-01T06:43:33-05:00",
+    "inScopeFiles": 109,
     "pinnedStart": null,
     "priorFloor": "fallen",
     "qualifyingCommits": 26,
@@ -946,7 +946,7 @@
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-06-04T11:07:08.000Z",
+    "since": "2026-06-04T11:43:33.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

@@ -1,0 +1,48 @@
+schema_version = 1
+
+[project]
+repo = "mcp-tool-shop-org/colab-runner"
+study = "l4-perturbation-hardening-demo"
+job = "l4_perturb_eval"
+line = "worked-examples"
+purpose = "Worked example: L4 GSM-NoOp and parametric perturbation evaluation with continuous log-prob margin scoring"
+description = "Scores base, GSM-NoOp distractor, and parametric numeric variants using continuous log-prob margins to eliminate binary tie blocks"
+
+[compute]
+card = "L4"
+shape = "standard"
+max_rate = 2.5
+cap = 4.0
+wall_s = 1800
+poll_s = 0.5
+setup_stall_s = 300
+progress_stall_s = 300
+
+[inputs]
+root = "."
+files = [
+  { src = "seed_items.jsonl", dst = "seed_items.jsonl" },
+  { src = "run_perturbation_eval.py", dst = "run_perturbation_eval.py" },
+]
+
+[job]
+setup = [
+  "python3 run_perturbation_eval.py --mode validate-setup",
+]
+run = [
+  "python3 run_perturbation_eval.py --mode gpu",
+]
+cpu_dry_run = [
+  "python3 run_perturbation_eval.py --mode local-cpu",
+]
+progress_glob = "progress/item_*"
+
+[outputs]
+collect = [
+  "perturbation_summary.json",
+  "item_scores.jsonl",
+]
+salvage = [
+  "setup.log",
+  "item_scores.jsonl",
+]

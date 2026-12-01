@@ -1,19 +1,26 @@
 # colab-runner: how it works
 
-Mapped at 2026-12-01 from commit 35d1013 by Atlas 1.26.0.
+Mapped at 2026-12-01 from commit f5423b1 by Atlas 1.26.0.
 
 ## What this is
 
-4 parts, mostly Python (43 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
+4 parts, mostly Python (46 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-12-01 (b77f3fb)
+## What changed since 2026-12-01 (35d1013)
 
-- tests/fake_colab.py is now also read by tests/test_watcher.py.
-- 2 files added and 7 changed content, across 2 parts.
+- examples/l4_perturbation_hardening/colab-window.toml is now read by examples/l4_perturbation_hardening/README.md and examples/multi_pool_queue.toml.
+- examples/l4_perturbation_hardening/run_perturbation_eval.py is now read by examples/l4_perturbation_hardening/colab-window.toml.
+- examples/l4_perturbation_hardening/seed_items.jsonl is now read by examples/l4_perturbation_hardening/colab-window.toml.
+- And 4 more new writers and readers of places.
+- examples/l4_perturbation_hardening/README.md is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/l4_perturbation_hardening/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/l4_perturbation_hardening/run_perturbation_eval.py is new and belongs to no part, so atlas check fails on it against the previous map.
+- And 6 more new files that belong to no part.
+- 10 files added and 9 changed content, across 3 parts.
 
 ## What comes in
 
-1. **CI.** On a pull request to main; on a push to main touching 10 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, verify.sh and 26 more; checks colab_runner/ and examples/.
+1. **CI.** On a pull request to main; on a push to main touching 10 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, verify.sh and 27 more; checks colab_runner/ and examples/.
 2. **Deploy site to GitHub Pages.** On a push to main touching 2 paths; or by hand. Runs site/astro.config.mjs and site/src/.
 3. **colab_runner** (the package's entry, not published from here). Loads colab_runner/__init__.py.
 
@@ -77,11 +84,11 @@ CI runs no code this map can follow; it only checks code, so there is no path of
 
 ## What this map cannot see
 
-- 6 writes and 15 reads use paths built at run time and are not named here.
+- 6 writes and 16 reads use paths built at run time and are not named here.
 - 1 write goes to places this repository does not track, so it is not listed as generated.
-- 16 writes and 18 reads go to a path their caller passes, not to this repository.
+- 17 writes and 18 reads go to a path their caller passes, not to this repository.
 - 1 write goes to a temporary directory or a path its caller passes, not to this repository.
-- 29 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 26 more.
+- 38 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 35 more.
 - Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

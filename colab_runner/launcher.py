@@ -259,6 +259,8 @@ def build_job_env(
         "CR_UNITS_GLOB": spec.units_glob or "",
         "CR_POLL_EVERY_S": str(spec.poll_s),
         "CR_NVIDIA_SMI": "",
+        "CR_TPU_INFO": "",
+        "CR_TPU_DEV_DIR": "",
     })
     return env
 
@@ -278,7 +280,7 @@ def cleanup_outputs_bound_s(
     one_dl_s = float(download_timeout_s) + 2.0 * KILL_WAIT_S
     tar_exec_s = _tar_timeout_s(parts) + 2.0 * KILL_WAIT_S
     per_output_s = float(2 + parts) * one_dl_s + tar_exec_s
-    vm_card_s = one_dl_s if (card_spec.card_class == "gpu" and card_spec.cli_flag == "--gpu") else 0.0
+    vm_card_s = one_dl_s
     salvage_s = vm_card_s + len(spec.salvage_outputs) * per_output_s
     collect_s = vm_card_s + len(spec.collect_outputs) * per_output_s
     return max(salvage_s, collect_s)
@@ -1493,6 +1495,8 @@ def launch_window(
     open_lock: Optional[Path | str] = None,
     purpose: Optional[str] = None,
     line: Optional[str] = None,
+    min_balance: Optional[float] = None,
+    fallback_info: Optional[Mapping[str, Any]] = None,
     post_open_polls: int = 6,
     rate_poll_interval_s: float = 5.0,
     shape_check_attempts: int = 3,
@@ -1505,7 +1509,10 @@ def launch_window(
 ) -> dict[str, Any]:
     """Validate, stage, plan (`--dry`), or execute (`--local-cpu` / live) one Colab window end-to-end."""
     _refuse_native_windows()
+    if min_balance is not None:
+        require_number("SPEC_INVALID", "min_balance", min_balance, inclusive=True)
     out_path = _check_empty_out_dir(Path(out_dir))
+    created_out_dir = not out_path.exists()
     spec = WindowSpec.from_file(spec_path)
     (
         card_spec, clean_shape, eff_max_rate, eff_cap, eff_wall_s, eff_margin, eff_cleanup, eff_resident,
@@ -1604,6 +1611,8 @@ def launch_window(
                 "download_parts": spec.download_parts,
             },
         }
+        if min_balance is not None:
+            plan["min_balance"] = float(min_balance)
         write_json_atomic(out_path / "dry_run_plan.json", plan)
         return plan
 
@@ -1626,6 +1635,8 @@ def launch_window(
         cleanup_bound_s=eff_cleanup, max_rate=eff_max_rate, staged=staged_inputs,
         sealed=sealed_record, purpose=eff_purpose, line=eff_line,
     )
+    if fallback_info is not None:
+        outcome["fallback"] = dict(fallback_info)
     meta = {
         "schema_version": 1,
         "window_id": window_id,
@@ -1749,6 +1760,20 @@ def launch_window(
                     _pool_check(rows, session=eff_session, card_spec=card_spec, shape=clean_shape)
                     pre_rate, pre_assign, bal_start = _read_pre_open_usage(client, card_spec=card_spec, log=log)
                     outcome["account_balance"]["start"] = bal_start
+                    if live_mode and min_balance is not None:
+                        if bal_start is None:
+                            log("pre-open balance unreadable (not a stop): continuing without min_balance floor check")
+                        elif bal_start < float(min_balance):
+                            if created_out_dir:
+                                shutil.rmtree(out_path, ignore_errors=True)
+                            else:
+                                shutil.rmtree(out_path / "staged", ignore_errors=True)
+                                (out_path / "window_meta.json").unlink(missing_ok=True)
+                            raise Refused(
+                                "BALANCE_BELOW_FLOOR",
+                                "account balance %.2f compute units is below pre-open floor %.2f"
+                                % (bal_start, float(min_balance)),
+                            )
                     guard = SpendGuard(
                         max_rate=eff_max_rate, cap=eff_cap, margin=eff_margin, cleanup_bound_s=eff_cleanup,
                         pre_open_rate=pre_rate, pre_open_assignments=pre_assign, balance=bal_start, log=guard_log,
@@ -1964,15 +1989,18 @@ def launch_window(
             return _next_cleanup_budget(tar_timeout_s)
 
         def _download_vm_card(dest_list: list[str]) -> bool:
-            if not (card_spec.card_class == "gpu" and card_spec.cli_flag == "--gpu"):
-                return True
             dl_t = _next_cleanup_download_timeout()
             if dl_t is None:
                 return False
             vm_card_local = out_path / "vm_card.json"
             remote_vm_card = "%s/%s_out/vm_card.json" % (vm_content_base, spec.job)
             vm_res = runner.download(remote_vm_card, vm_card_local, timeout=dl_t)
-            if vm_res.ok and vm_card_local.is_file() and "vm_card.json" not in dest_list:
+            if (
+                card_spec.card_class == "gpu"
+                and vm_res.ok
+                and vm_card_local.is_file()
+                and "vm_card.json" not in dest_list
+            ):
                 dest_list.append("vm_card.json")
             return True
 
@@ -2017,9 +2045,8 @@ def launch_window(
 
         run_error: Optional[BaseException] = None
         run_result = None
-        need_gpu_card = card_spec.card_class == "gpu" and card_spec.cli_flag == "--gpu"
-        need_collect = bool(spec.collect_outputs) or need_gpu_card
-        need_salvage = bool(spec.salvage_outputs) or need_gpu_card
+        need_collect = True
+        need_salvage = True
         try:
             try:
                 run_result = runner.run(
@@ -2075,7 +2102,7 @@ def launch_window(
                 outcome["status"] = "card_mismatch"
                 outcome["refusal"] = error_record(
                     "CARD_MISMATCH",
-                    "VM GPU verification failed for %s (%s/vm_card.json)" % (card_spec.name, spec.job),
+                    "VM accelerator verification failed for %s (%s/vm_card.json)" % (card_spec.name, spec.job),
                 )
             elif run_result is not None:
                 outcome["status"] = run_result.reason

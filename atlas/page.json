@@ -17,30 +17,78 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 2,
-      "changed": 7,
+      "added": 10,
+      "changed": 9,
       "moved": 0,
-      "parts": 2,
+      "parts": 3,
       "removed": 0
     },
     "items": [
       {
         "kind": "landing",
-        "sentence": "tests/fake_colab.py is now also read by tests/test_watcher.py.",
+        "sentence": "examples/l4_perturbation_hardening/colab-window.toml is now read by examples/l4_perturbation_hardening/README.md and examples/multi_pool_queue.toml.",
         "subjects": [
-          "tests/fake_colab.py",
-          "tests/test_watcher.py"
+          "examples/l4_perturbation_hardening/colab-window.toml",
+          "examples/l4_perturbation_hardening/README.md",
+          "examples/multi_pool_queue.toml"
         ]
       },
       {
+        "kind": "landing",
+        "sentence": "examples/l4_perturbation_hardening/run_perturbation_eval.py is now read by examples/l4_perturbation_hardening/colab-window.toml.",
+        "subjects": [
+          "examples/l4_perturbation_hardening/run_perturbation_eval.py",
+          "examples/l4_perturbation_hardening/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "examples/l4_perturbation_hardening/seed_items.jsonl is now read by examples/l4_perturbation_hardening/colab-window.toml.",
+        "subjects": [
+          "examples/l4_perturbation_hardening/seed_items.jsonl",
+          "examples/l4_perturbation_hardening/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "And 4 more new writers and readers of places.",
+        "subjects": []
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/l4_perturbation_hardening/README.md is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/l4_perturbation_hardening/README.md"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/l4_perturbation_hardening/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/l4_perturbation_hardening/colab-window.toml"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "examples/l4_perturbation_hardening/run_perturbation_eval.py is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "examples/l4_perturbation_hardening/run_perturbation_eval.py"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "And 6 more new files that belong to no part.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "2 files added and 7 changed content, across 2 parts.",
+        "sentence": "10 files added and 9 changed content, across 3 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "b77f3fb7dde9a56d091ae6da55ab630e79f36bb6",
-      "generatedAt": "2026-12-01T05:16:44.253Z"
+      "commit": "35d10132bc65be6ae3b6312492d81f66505a91e4",
+      "generatedAt": "2026-12-01T11:08:18.046Z"
     },
     "unchanged": false
   },
@@ -127,9 +175,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "35d10132bc65be6ae3b6312492d81f66505a91e4",
+  "commit": "f5423b1742fa6bb6b8629df79509f4f023c20f55",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (43 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (46 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
@@ -157,7 +205,7 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 23
+          "files": 24
         }
       ],
       "runs": [
@@ -169,7 +217,7 @@
         "tests/"
       ],
       "runsCount": 6,
-      "runsMore": 26,
+      "runsMore": 27,
       "sends": [
         "uploads coverage to Codecov"
       ],
@@ -240,13 +288,13 @@
   "edges": [],
   "engine": "1.26.0",
   "generated": [],
-  "generatedAt": "2026-12-01T11:08:18.046Z",
+  "generatedAt": "2026-12-01T15:04:28.177Z",
   "limits": [
-    "6 writes and 15 reads use paths built at run time and are not named here.",
+    "6 writes and 16 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",
-    "16 writes and 18 reads go to a path their caller passes, not to this repository.",
+    "17 writes and 18 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
-    "29 files belong to no part: docs/reference.md, examples/merchant_league_seats/README.md, examples/merchant_league_seats/colab-window.toml and 26 more.",
+    "38 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 35 more.",
     "Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -265,9 +313,9 @@
   "startNote": "CI runs no code this map can follow; it only checks code, so there is no path of files to read in order.",
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 24,
+  "testFiles": 25,
   "testedBy": {
-    "colab_runner": 20
+    "colab_runner": 21
   },
   "testedCodeParts": 1,
   "unnamedWrites": 6,

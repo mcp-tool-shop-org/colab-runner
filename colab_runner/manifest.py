@@ -816,8 +816,18 @@ def render_vm_script(
             f'tar -xzf "${{CR_CONTENT%/}}/{qb}" -C "$CR_WORK_DIR" >> "$CR_OUT_DIR/setup.log" 2>&1',
             f'echo "[setup] unpacked {len(spec.input_files)} input files into $CR_WORK_DIR" >> "$CR_OUT_DIR/setup.log"',
         ])
-    if card_spec.card_class == "gpu" and card_spec.cli_flag == "--gpu":
-        check_src = vm_card_check_py(card_spec, min_vram_mib=spec.vram_floor_for(card_spec))
+    check_src = vm_card_check_py(card_spec, min_vram_mib=spec.vram_floor_for(card_spec))
+    if card_spec.cli_flag == "--cpu":
+        lines.extend([
+            'rc=0',
+            'python3 - <<\'CR_VM_CARD_EOF\' >> "$CR_OUT_DIR/setup.log" 2>&1 || rc=$?',
+            check_src.rstrip("\n"),
+            "CR_VM_CARD_EOF",
+            'if [ "$rc" -ne 0 ]; then',
+            '  exit "$rc"',
+            'fi',
+        ])
+    else:
         lines.extend([
             'if [ "${CR_DRY_RUN:?set by colab-runner; run this script through colab-runner}" != "1" ]; then',
             '  rc=0',

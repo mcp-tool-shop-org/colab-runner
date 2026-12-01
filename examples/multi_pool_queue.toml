@@ -1,0 +1,60 @@
+# Worked example: multi-pool unattended queue manifest
+#
+# Demonstrates:
+# - Pre-open account balance floor (`min_balance`) checked BEFORE `colab new` (never mid-run)
+# - Per-card capacity retries & cooldown backoff (`capacity_retries`, `capacity_backoff_s`) so a G4 503 never
+#   blocks L4 or V6E1 jobs in the same queue
+# - Opt-in non-comparative fallback card routing (`comparative = false` + `[[jobs.fallback]]`); omitted or
+#   `comparative = true` jobs strictly refuse fallback at parse time
+#
+# Validate and dry-run (zero colab calls):
+#   python -m colab_runner queue validate --queue examples/multi_pool_queue.toml
+#   python -m colab_runner queue run --queue examples/multi_pool_queue.toml --out-root /tmp/cr-mp-dry --dry
+#   python -m colab_runner queue run --queue examples/multi_pool_queue.toml --out-root /tmp/cr-mp-cpu --local-cpu
+#   python -m colab_runner queue run --queue examples/multi_pool_queue.toml --out-root /tmp/cr-mp-cpu --local-cpu --resume
+
+schema_version = 1
+
+[queue]
+out_root = "queue_runs_demo"
+line = "multi-pool-demo"
+min_balance = 50.0
+capacity_retries = 2
+capacity_backoff_s = 60.0
+
+[[jobs]]
+id = "tpu-v6e-eval"
+spec = "tpu_v6e_batched_eval/colab-window.toml"
+card = "V6E1"
+shape = "standard"
+max_rate = 4.5
+cap = 5.0
+wall_s = 1800
+purpose = "TPU v6e-1 batched evaluation with persistent XLA cache and prompt-length bucketing"
+
+[[jobs]]
+id = "l4-perturb-eval"
+spec = "l4_perturbation_hardening/colab-window.toml"
+card = "L4"
+shape = "standard"
+max_rate = 2.5
+cap = 4.0
+wall_s = 1800
+purpose = "L4 GSM-NoOp and parametric perturbation continuous log-prob margin evaluation"
+
+[[jobs]]
+id = "volume-g4-with-a100-fallback"
+spec = "quiet_setup_per_unit/colab-window.toml"
+card = "G4"
+shape = "standard"
+max_rate = 10.5
+cap = 12.0
+wall_s = 1800
+comparative = false
+purpose = "Non-comparative volume batch preferring G4 with opt-in A100 standard fallback after 2 capacity refusals"
+
+[[jobs.fallback]]
+card = "A100"
+shape = "standard"
+max_rate = 9.5
+after_refusals = 2

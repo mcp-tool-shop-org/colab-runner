@@ -1,25 +1,28 @@
-"""Continuous work engine: unattended multi-job queue and four-way outcome buckets."""
+"""Continuous work engine: unattended multi-pool queue, per-card backoff, resume, and four-way outcome buckets."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from colab_runner.cards import validate_card_and_shape
+from colab_runner.cards import pool_key_for_card, resolve_card, validate_card_and_shape
 from colab_runner.colab_cli import Colab, cli_from_env, scrub
 from colab_runner.errors import Refused
 from colab_runner.manifest import WindowSpec, _reject_unknown_keys
-from colab_runner.runner import Runner, write_json_atomic
+from colab_runner.runner import Runner, require_number, write_json_atomic
 
 OUTCOME_BUCKETS = ("done", "failed-ours", "failed-Google", "refused-capacity")
 QUEUE_JOB_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+DEFAULT_CAPACITY_BACKOFF_S = 60.0
+_MAX_BACKOFF_EXP = 4
 
 
 def _utc_now() -> str:
@@ -51,6 +54,16 @@ def classify_window_outcome(outcome: Mapping[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
+class FallbackTarget:
+    """One opt-in fallback card tier for an explicitly non-comparative (`comparative = false`) queued job."""
+
+    card: str
+    shape: Optional[str]
+    max_rate: float
+    after_refusals: int = 1
+
+
+@dataclass(frozen=True)
 class QueueJobSpec:
     """One queued Colab window with validated purpose, line of work, cap, wall, and output directory."""
 
@@ -67,6 +80,9 @@ class QueueJobSpec:
     out_dir: Path
     env: tuple[str, ...] = ()
     allow_sealed: bool = False
+    comparative: bool = True
+    fallbacks: tuple[FallbackTarget, ...] = ()
+    explicit_out_dir: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,6 +94,9 @@ class QueueSpec:
     state_dir: Optional[Path]
     default_line: str
     jobs: tuple[QueueJobSpec, ...]
+    capacity_retries: int = 0
+    capacity_backoff_s: float = DEFAULT_CAPACITY_BACKOFF_S
+    min_balance: Optional[float] = None
 
     @classmethod
     def from_file(cls, path: Path | str) -> "QueueSpec":
@@ -96,13 +115,20 @@ class QueueSpec:
             raise Refused("SPEC_INVALID", "[publish] was removed; delete it; publish with `hf upload`")
         _reject_unknown_keys(
             data,
-            frozenset({"schema_version", "queue", "out_root", "state_dir", "line", "jobs"}),
+            frozenset({
+                "schema_version", "queue", "out_root", "state_dir", "line",
+                "capacity_retries", "capacity_backoff_s", "min_balance", "jobs",
+            }),
             "queue top-level",
         )
         qtbl = data.get("queue", {})
         if not isinstance(qtbl, Mapping):
             raise Refused("SPEC_INVALID", "queue section [queue] must be a table/object")
-        _reject_unknown_keys(qtbl, frozenset({"out_root", "state_dir", "line"}), "[queue]")
+        _reject_unknown_keys(
+            qtbl,
+            frozenset({"out_root", "state_dir", "line", "capacity_retries", "capacity_backoff_s", "min_balance"}),
+            "[queue]",
+        )
         base_dir = qp.resolve().parent
         raw_root = str(qtbl.get("out_root") or data.get("out_root") or "queue_runs").strip()
         out_root = (base_dir / raw_root) if not Path(raw_root).is_absolute() else Path(raw_root)
@@ -117,6 +143,25 @@ class QueueSpec:
         else:
             state_dir = None
         default_line = str(qtbl.get("line") or data.get("line") or "").strip()
+
+        raw_retries = qtbl["capacity_retries"] if "capacity_retries" in qtbl else data.get("capacity_retries", 0)
+        require_number("SPEC_INVALID", "queue.capacity_retries", raw_retries, low=0, inclusive=True, integer=True)
+        capacity_retries = int(raw_retries)
+
+        raw_backoff = (
+            qtbl["capacity_backoff_s"]
+            if "capacity_backoff_s" in qtbl
+            else data.get("capacity_backoff_s", DEFAULT_CAPACITY_BACKOFF_S)
+        )
+        require_number("SPEC_INVALID", "queue.capacity_backoff_s", raw_backoff, low=0.0, inclusive=True)
+        capacity_backoff_s = float(raw_backoff)
+
+        raw_min_bal = qtbl["min_balance"] if "min_balance" in qtbl else data.get("min_balance")
+        if raw_min_bal is not None:
+            require_number("SPEC_INVALID", "queue.min_balance", raw_min_bal, low=0.0, inclusive=True)
+            min_balance: Optional[float] = float(raw_min_bal)
+        else:
+            min_balance = None
 
         raw_jobs = data.get("jobs")
         if not isinstance(raw_jobs, list) or not raw_jobs:
@@ -133,6 +178,7 @@ class QueueSpec:
                 frozenset({
                     "id", "spec", "purpose", "line", "card", "shape",
                     "max_rate", "cap", "wall_s", "out_dir", "env", "allow_sealed",
+                    "comparative", "fallback",
                 }),
                 "jobs[%d]" % idx,
             )
@@ -166,6 +212,7 @@ class QueueSpec:
                 raise Refused("SPEC_INVALID", "queued job %r cap, max_rate, and wall_s must be > 0" % job_id)
 
             raw_out = entry.get("out_dir")
+            explicit_out_dir = bool(raw_out)
             out_dir = (
                 ((base_dir / str(raw_out).strip()) if not Path(str(raw_out).strip()).is_absolute() else Path(str(raw_out).strip()))
                 if raw_out
@@ -178,6 +225,20 @@ class QueueSpec:
             raw_env = entry.get("env") or ()
             if not isinstance(raw_env, (list, tuple)) or not all(isinstance(x, str) for x in raw_env):
                 raise Refused("SPEC_INVALID", "jobs[%d].env must be a list of strings" % idx)
+
+            raw_comp = entry.get("comparative", True)
+            if not isinstance(raw_comp, bool):
+                raise Refused("SPEC_INVALID", "jobs[%d].comparative must be a boolean" % idx)
+
+            fallbacks = _parse_job_fallbacks(
+                entry.get("fallback"),
+                job_id=job_id,
+                idx=idx,
+                comparative=raw_comp,
+                primary_card=card_spec.name,
+                primary_shape=clean_shape,
+                spec=spec,
+            )
 
             jobs.append(QueueJobSpec(
                 job_id=job_id,
@@ -193,7 +254,30 @@ class QueueSpec:
                 out_dir=out_dir,
                 env=tuple(raw_env),
                 allow_sealed=bool(entry.get("allow_sealed", False)),
+                comparative=raw_comp,
+                fallbacks=fallbacks,
+                explicit_out_dir=explicit_out_dir,
             ))
+
+        # StudyLedger invariant: a study locks to one GPU card on first open, so multi-job shared studies cannot
+        # mix fallback GPU cards inside the same queue.
+        gpu_jobs_by_study: dict[str, list[QueueJobSpec]] = {}
+        for j in jobs:
+            has_gpu_target = resolve_card(j.card).card_class == "gpu" or any(
+                resolve_card(fb.card).card_class == "gpu" for fb in j.fallbacks
+            )
+            if has_gpu_target:
+                gpu_jobs_by_study.setdefault(j.spec.study, []).append(j)
+        for study_name, study_jobs in gpu_jobs_by_study.items():
+            if len(study_jobs) > 1:
+                for j in study_jobs:
+                    if any(resolve_card(fb.card).card_class == "gpu" and fb.card != j.card for fb in j.fallbacks):
+                        raise Refused(
+                            "CARD_MIX_REFUSED",
+                            "fallback job %r shares study %r with another GPU job in the queue; use a distinct study "
+                            "per job to preserve StudyLedger single-card-per-study invariants"
+                            % (j.job_id, study_name),
+                        )
 
         return cls(
             queue_path=qp.resolve(),
@@ -201,7 +285,119 @@ class QueueSpec:
             state_dir=state_dir,
             default_line=default_line,
             jobs=tuple(jobs),
+            capacity_retries=capacity_retries,
+            capacity_backoff_s=capacity_backoff_s,
+            min_balance=min_balance,
         )
+
+
+def _parse_job_fallbacks(
+    raw_fb: Any,
+    *,
+    job_id: str,
+    idx: int,
+    comparative: bool,
+    primary_card: str,
+    primary_shape: Optional[str],
+    spec: WindowSpec,
+) -> tuple[FallbackTarget, ...]:
+    if raw_fb is None:
+        return ()
+    if not isinstance(raw_fb, list):
+        raise Refused("SPEC_INVALID", "jobs[%d].fallback must be a list of tables/objects" % idx)
+    if not raw_fb:
+        return ()
+    if comparative:
+        raise Refused(
+            "FALLBACK_COMPARATIVE_REFUSED",
+            "queued job %r declares fallback card(s) but comparative is not false; mixed-card fallback is forbidden "
+            "for comparative studies" % job_id,
+        )
+    seen_targets: set[tuple[str, Optional[str]]] = {(primary_card, primary_shape)}
+    parsed: list[FallbackTarget] = []
+    for fidx, item in enumerate(raw_fb):
+        scope = "jobs[%d].fallback[%d]" % (idx, fidx)
+        if not isinstance(item, Mapping):
+            raise Refused("SPEC_INVALID", "%s must be a table/object" % scope)
+        _reject_unknown_keys(item, frozenset({"card", "shape", "max_rate", "after_refusals"}), scope)
+        raw_card = item.get("card")
+        if not isinstance(raw_card, str) or not raw_card.strip():
+            raise Refused("SPEC_INVALID", "%s.card is required" % scope)
+        raw_shape = item.get("shape")
+        shape_in = None if raw_shape is None else str(raw_shape).strip().lower() or None
+        fb_card_spec, fb_shape = validate_card_and_shape(raw_card, shape_in)
+
+        raw_rate = item.get("max_rate")
+        if raw_rate is None and fb_card_spec.card_class == "cpu":
+            raw_rate = fb_card_spec.default_rate
+        require_number("SPEC_INVALID", "%s.max_rate" % scope, raw_rate)
+        fb_rate = float(raw_rate)
+
+        raw_after = item.get("after_refusals", 1)
+        require_number("SPEC_INVALID", "%s.after_refusals" % scope, raw_after, low=1, inclusive=True, integer=True)
+        after_refusals = int(raw_after)
+
+        key = (fb_card_spec.name, fb_shape)
+        if key in seen_targets:
+            raise Refused(
+                "SPEC_INVALID",
+                "%s duplicates primary or earlier fallback target (%s, %s)" % (scope, fb_card_spec.name, fb_shape),
+            )
+        seen_targets.add(key)
+
+        if spec.sealed is not None and fb_card_spec.name not in spec.sealed.allowed_cards:
+            raise Refused(
+                "SEALED_DESTINATION_REFUSED",
+                "fallback card %s for job %r is not in [inputs.sealed].allowed_cards %r"
+                % (fb_card_spec.name, job_id, spec.sealed.allowed_cards),
+            )
+
+        parsed.append(FallbackTarget(
+            card=fb_card_spec.name,
+            shape=fb_shape,
+            max_rate=fb_rate,
+            after_refusals=after_refusals,
+        ))
+    return tuple(parsed)
+
+
+@dataclass
+class _JobSlot:
+    idx: int
+    job: QueueJobSpec
+    out_dir: Path
+    targets: list[tuple[str, Optional[str], float, int]] = field(default_factory=list)
+    target_idx: int = 0
+    refusals_on_target: int = 0
+    total_attempts: int = 0
+    fallback_reason: Optional[str] = None
+
+    def active_target(self) -> tuple[str, Optional[str], float]:
+        card, shape, max_rate, _ = self.targets[self.target_idx]
+        return card, shape, max_rate
+
+    def active_pool_key(self, *, local_cpu: bool) -> str:
+        if local_cpu:
+            return "CPU"
+        card, shape, _ = self.active_target()
+        return pool_key_for_card(resolve_card(card), shape)
+
+
+def _archive_attempt_dir(out_dir: Path, *, refusal_receipt: Optional[Mapping[str, Any]] = None) -> Path:
+    """Move a confirmed-stopped prior attempt directory aside so retries stay attempt-safe and keep prior receipts."""
+    attempts_root = out_dir.parent / (out_dir.name + ".attempts")
+    attempts_root.mkdir(parents=True, exist_ok=True)
+    idx = 1
+    while (attempts_root / ("attempt-%02d" % idx)).exists():
+        idx += 1
+    dest = attempts_root / ("attempt-%02d" % idx)
+    if out_dir.exists():
+        shutil.move(str(out_dir), str(dest))
+    else:
+        dest.mkdir(parents=True, exist_ok=True)
+    if refusal_receipt is not None and not (dest / "outcome.json").is_file():
+        write_json_atomic(dest / "refusal_receipt.json", dict(refusal_receipt))
+    return dest
 
 
 def run_queue(
@@ -209,20 +405,37 @@ def run_queue(
     *,
     local_cpu: bool = False,
     dry: bool = False,
+    resume: bool = False,
+    out_root: Optional[Path | str] = None,
     state_dir: Optional[Path | str] = None,
+    min_balance: Optional[float] = None,
+    capacity_retries: Optional[int] = None,
+    capacity_backoff_s: Optional[float] = None,
     colab: Optional[Colab] = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = lambda s: None,
     trace: Callable[[str], None] = lambda s: None,
 ) -> dict[str, Any]:
-    """Run all jobs in `queue_path` unattended: isolate failures, enforce pool limits via launch, and record spend."""
+    """Run all jobs in `queue_path` unattended: per-card backoff, resume, balance floor, and non-comparative fallback."""
     from colab_runner.launcher import (
         _default_open_lock_path, _default_user_state_dir, _load_opt_json, launch_window,
         reconcile_stopped_outcome, verify_pending_stop,
     )
 
     q = QueueSpec.from_file(queue_path)
+    if min_balance is not None:
+        require_number("SPEC_INVALID", "min_balance", min_balance, low=0.0, inclusive=True)
+    if capacity_retries is not None:
+        require_number("SPEC_INVALID", "capacity_retries", capacity_retries, low=0, inclusive=True, integer=True)
+    if capacity_backoff_s is not None:
+        require_number("SPEC_INVALID", "capacity_backoff_s", capacity_backoff_s, low=0.0, inclusive=True)
+
+    eff_out_root = Path(out_root).resolve() if out_root is not None else q.out_root
+    eff_min_balance = q.min_balance if min_balance is None else float(min_balance)
+    eff_cap_retries = q.capacity_retries if capacity_retries is None else int(capacity_retries)
+    eff_cap_backoff_s = q.capacity_backoff_s if capacity_backoff_s is None else float(capacity_backoff_s)
+
     explicit_state = Path(state_dir).resolve() if state_dir is not None else q.state_dir
     if explicit_state is not None:
         eff_state_dir = explicit_state
@@ -232,61 +445,163 @@ def run_queue(
         eff_state_dir = Path(env_state).resolve() if env_state else _default_user_state_dir()
         open_lock_path = _default_open_lock_path(None)
     eff_state_dir.mkdir(parents=True, exist_ok=True)
-    q.out_root.mkdir(parents=True, exist_ok=True)
-    state_file = q.out_root / "queue_state.json"
+    eff_out_root.mkdir(parents=True, exist_ok=True)
+    state_file = eff_out_root / "queue_state.json"
+
+    slots: list[_JobSlot] = []
+    for idx, j in enumerate(q.jobs):
+        job_out_dir = j.out_dir if (j.explicit_out_dir or out_root is None) else (eff_out_root / j.job_id).resolve()
+        targets: list[tuple[str, Optional[str], float, int]] = [(j.card, j.shape, j.max_rate, 0)]
+        for fb in j.fallbacks:
+            targets.append((fb.card, fb.shape, fb.max_rate, fb.after_refusals))
+        slots.append(_JobSlot(idx=idx, job=j, out_dir=job_out_dir, targets=targets))
 
     records: list[dict[str, Any]] = [
         {
-            "job_id": j.job_id,
-            "spec_path": str(j.spec_path),
-            "out_dir": str(j.out_dir),
-            "line": j.line,
-            "purpose": j.purpose,
-            "card": "CPU" if local_cpu else j.card,
-            "shape": None if local_cpu else j.shape,
-            "cap_ccu": j.cap,
-            "max_rate": j.max_rate,
-            "wall_s": j.wall_s,
+            "job_id": slot.job.job_id,
+            "spec_path": str(slot.job.spec_path),
+            "out_dir": str(slot.out_dir),
+            "line": slot.job.line,
+            "purpose": slot.job.purpose,
+            "card": "CPU" if local_cpu else slot.job.card,
+            "shape": None if local_cpu else slot.job.shape,
+            "primary_card": slot.job.card,
+            "primary_shape": slot.job.shape,
+            "comparative": slot.job.comparative,
+            "fallback_used": False,
+            "fallback_reason": None,
+            "cap_ccu": slot.job.cap,
+            "max_rate": slot.job.max_rate,
+            "wall_s": slot.job.wall_s,
             "state": "queued",
+            "resumed": False,
             "status": None,
             "outcome_bucket": None,
             "spend_ccu": 0.0,
             "session_stopped_confirmed": None,
             "error": None,
+            "attempts": [],
         }
-        for j in q.jobs
+        for slot in slots
     ]
     queue_state: dict[str, Any] = {
         "schema_version": 1,
         "queue_path": str(q.queue_path),
-        "out_root": str(q.out_root),
+        "out_root": str(eff_out_root),
         "state_dir": str(eff_state_dir),
         "mode": "dry_run" if dry else ("local_cpu" if local_cpu else "live"),
+        "resume": bool(resume),
+        "min_balance": eff_min_balance,
+        "capacity_retries": eff_cap_retries,
+        "capacity_backoff_s": eff_cap_backoff_s,
         "started_at": _utc_now(),
         "finished_at": None,
         "halted_reason": None,
+        "pool_cooldowns": {},
         "jobs": records,
     }
+
+    pending: list[_JobSlot] = []
+    if resume:
+        for slot in slots:
+            rec = records[slot.idx]
+            marker, pend_path = slot.out_dir / "session_open.json", slot.out_dir / "stop_pending.json"
+            if marker.is_file() or pend_path.is_file():
+                rec["session_stopped_confirmed"] = False
+                rec["error"] = "prior run has unconfirmed stop; run stop --out-dir before resuming"
+                queue_state["halted_reason"] = "STOP_NOT_CONFIRMED on %s" % slot.job.job_id
+                break
+            prior = _load_opt_json(slot.out_dir / "outcome.json")
+            if prior is not None and prior.get("status") == "done" and prior.get("session_stopped_confirmed") is True:
+                rec["state"] = "skipped_done"
+                rec["resumed"] = True
+                rec["status"] = "done"
+                rec["outcome_bucket"] = "done"
+                rec["spend_ccu"] = float(prior.get("spend_ccu") or 0.0)
+                rec["card"] = prior.get("card") or rec["card"]
+                if "shape" in prior:
+                    rec["shape"] = prior.get("shape")
+                rec["session_stopped_confirmed"] = True
+                rec["error"] = None
+                fb_prior = prior.get("fallback")
+                if isinstance(fb_prior, dict) and fb_prior.get("used"):
+                    rec["fallback_used"] = True
+                    rec["fallback_reason"] = fb_prior.get("reason")
+                log("queue resume: skipping %s (already done, spend_ccu=%s)" % (slot.job.job_id, rec["spend_ccu"]))
+                continue
+            pending.append(slot)
+    else:
+        pending = list(slots)
+
     write_json_atomic(state_file, queue_state)
 
     live_mode = not dry and not local_cpu
     client = colab if colab is not None else (cli_from_env() if live_mode else None)
 
-    for idx, job in enumerate(q.jobs):
-        rec = records[idx]
+    pool_cooldown_until: dict[str, float] = {}
+    pool_refusal_streak: dict[str, int] = {}
+
+    while pending and queue_state["halted_reason"] is None:
+        now = clock()
+        ready_pos: Optional[int] = None
+        for pos, cand in enumerate(pending):
+            pk = cand.active_pool_key(local_cpu=local_cpu)
+            if pool_cooldown_until.get(pk, float("-inf")) <= now:
+                ready_pos = pos
+                break
+        if ready_pos is None:
+            ready_pos = min(
+                range(len(pending)),
+                key=lambda pos: pool_cooldown_until.get(pending[pos].active_pool_key(local_cpu=local_cpu), float("-inf")),
+            )
+            soonest_pk = pending[ready_pos].active_pool_key(local_cpu=local_cpu)
+            wait_s = max(0.0, pool_cooldown_until.get(soonest_pk, now) - now)
+            if wait_s > 0:
+                log("queue: cooling down pool %s for %.1fs before retrying %s"
+                    % (soonest_pk, wait_s, pending[ready_pos].job.job_id))
+                sleep(wait_s)
+
+        slot = pending.pop(ready_pos)
+        job = slot.job
+        rec = records[slot.idx]
+        eff_card, eff_shape, eff_max_rate = slot.active_target()
+        eff_pool = slot.active_pool_key(local_cpu=local_cpu)
+
+        # Resume / retry attempt-safe directory preparation (open/pending markers already halted above).
+        if not dry and (resume or slot.total_attempts > 0) and slot.out_dir.is_dir() and any(slot.out_dir.iterdir()):
+            _archive_attempt_dir(slot.out_dir)
+
+        slot.total_attempts += 1
+        fallback_meta: Optional[dict[str, Any]] = None
+        if slot.target_idx > 0:
+            fallback_meta = {
+                "used": True,
+                "primary_card": job.card,
+                "primary_shape": job.shape,
+                "effective_card": eff_card,
+                "effective_shape": eff_shape,
+                "effective_max_rate": eff_max_rate,
+                "reason": slot.fallback_reason,
+                "comparative": False,
+            }
+
         rec["state"] = "running"
+        rec["card"] = "CPU" if local_cpu else eff_card
+        rec["shape"] = None if local_cpu else eff_shape
+        rec["max_rate"] = eff_max_rate
         write_json_atomic(state_file, queue_state)
 
         outcome: Optional[dict[str, Any]] = None
         err_msg: Optional[str] = None
+        refused_code: Optional[str] = None
         try:
             outcome = launch_window(
                 job.spec_path,
-                job.out_dir,
-                card=job.card,
-                shape=job.shape,
+                slot.out_dir,
+                card=eff_card,
+                shape=eff_shape,
                 cap=job.cap,
-                max_rate=job.max_rate,
+                max_rate=eff_max_rate,
                 wall_s=job.wall_s,
                 extra_env=job.env,
                 dry=dry,
@@ -296,6 +611,8 @@ def run_queue(
                 open_lock=open_lock_path,
                 purpose=job.purpose,
                 line=job.line,
+                min_balance=eff_min_balance,
+                fallback_info=fallback_meta,
                 colab=client,
                 clock=clock,
                 sleep=sleep,
@@ -305,6 +622,7 @@ def run_queue(
         except Refused as exc:
             if exc.code == "PLATFORM_UNSUPPORTED":
                 raise
+            refused_code = exc.code
             err_msg = "%s: %s" % (exc.code, scrub(exc.message))
             rec["status"] = "refused"
             rec["outcome_bucket"] = classify_window_outcome({
@@ -315,12 +633,34 @@ def run_queue(
             rec["session_stopped_confirmed"] = True
         except Exception as exc:
             err_msg = "%s: %s" % (type(exc).__name__, scrub(str(exc)))
-            outcome_file = job.out_dir / "outcome.json"
+            outcome_file = slot.out_dir / "outcome.json"
             if outcome_file.is_file():
                 try:
                     outcome = json.loads(outcome_file.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     outcome = None
+
+        if refused_code == "BALANCE_BELOW_FLOOR":
+            rec["state"] = "halted"
+            rec["status"] = "refused"
+            rec["outcome_bucket"] = "failed-ours"
+            rec["spend_ccu"] = 0.0
+            rec["session_stopped_confirmed"] = True
+            rec["error"] = err_msg
+            rec["attempts"].append({
+                "attempt": slot.total_attempts,
+                "card": rec["card"],
+                "shape": rec["shape"],
+                "max_rate": eff_max_rate,
+                "status": "refused",
+                "outcome_bucket": "failed-ours",
+                "spend_ccu": 0.0,
+                "error": err_msg,
+                "at": _utc_now(),
+            })
+            queue_state["halted_reason"] = err_msg
+            write_json_atomic(state_file, queue_state)
+            break
 
         if outcome is not None:
             if dry:
@@ -336,6 +676,8 @@ def run_queue(
                 rec["session_stopped_confirmed"] = bool(outcome.get("session_stopped_confirmed"))
                 if not outcome.get("session_stopped_confirmed") and outcome.get("refusal"):
                     err_msg = err_msg or outcome["refusal"].get("message")
+                elif outcome.get("refusal") and not err_msg:
+                    err_msg = "%s: %s" % (outcome["refusal"].get("code"), outcome["refusal"].get("message"))
         else:
             rec["state"] = "finished"
             if rec["status"] is None:
@@ -343,19 +685,36 @@ def run_queue(
             if rec["outcome_bucket"] is None:
                 rec["outcome_bucket"] = "failed-ours"
 
-        marker, pend_path = job.out_dir / "session_open.json", job.out_dir / "stop_pending.json"
+        marker, pend_path = slot.out_dir / "session_open.json", slot.out_dir / "stop_pending.json"
         if not dry and (marker.is_file() or pend_path.is_file()):
             try:
-                pending, saved_open = _load_opt_json(pend_path), _load_opt_json(marker)
+                pending_json, saved_open = _load_opt_json(pend_path), _load_opt_json(marker)
                 sess = json.loads((marker if marker.is_file() else pend_path).read_text(encoding="utf-8")).get("session")
                 comp_client = client if client is not None else cli_from_env()
-                vfn = (lambda d=job.out_dir, c=comp_client, s=sess, p=pending, o=saved_open: verify_pending_stop(d, c, s, p, o)) if sess and (pending or {}).get("reason") == "tpu_open_timeout_unknown" else None
-                if sess and Runner(comp_client, sess, job.out_dir, log=log).stop_session(verify=vfn):
-                    reconciled = reconcile_stopped_outcome(job.out_dir, comp_client, sess)
+                vfn = (
+                    (lambda d=slot.out_dir, c=comp_client, s=sess, p=pending_json, o=saved_open: verify_pending_stop(d, c, s, p, o))
+                    if sess and (pending_json or {}).get("reason") == "tpu_open_timeout_unknown"
+                    else None
+                )
+                if sess and Runner(comp_client, sess, slot.out_dir, log=log).stop_session(verify=vfn):
+                    reconciled = reconcile_stopped_outcome(slot.out_dir, comp_client, sess)
                     if reconciled is not None:
                         rec["spend_ccu"], rec["session_stopped_confirmed"] = float(reconciled.get("spend_ccu") or rec["spend_ccu"]), True
             except Exception as exc:
                 err_msg = err_msg or scrub(str(exc))
+
+        attempt_rec: dict[str, Any] = {
+            "attempt": slot.total_attempts,
+            "card": rec["card"],
+            "shape": rec["shape"],
+            "max_rate": eff_max_rate,
+            "status": rec["status"],
+            "outcome_bucket": rec["outcome_bucket"],
+            "spend_ccu": rec["spend_ccu"],
+            "error": err_msg,
+            "at": _utc_now(),
+        }
+        rec["attempts"].append(attempt_rec)
 
         if not dry and (marker.is_file() or pend_path.is_file()):
             rec["session_stopped_confirmed"] = False
@@ -363,6 +722,60 @@ def run_queue(
             queue_state["halted_reason"] = "STOP_NOT_CONFIRMED on %s" % job.job_id
             write_json_atomic(state_file, queue_state)
             break
+
+        opened_flag = bool((outcome or {}).get("opened"))
+        is_preopen_capacity_refusal = (
+            not dry
+            and not opened_flag
+            and rec["outcome_bucket"] == "refused-capacity"
+            and rec["session_stopped_confirmed"] is True
+            and float(rec["spend_ccu"] or 0.0) == 0.0
+        )
+
+        if is_preopen_capacity_refusal:
+            streak = pool_refusal_streak.get(eff_pool, 0) + 1
+            pool_refusal_streak[eff_pool] = streak
+            cooldown_s = eff_cap_backoff_s * (2 ** min(streak - 1, _MAX_BACKOFF_EXP))
+            pool_cooldown_until[eff_pool] = clock() + cooldown_s
+            queue_state["pool_cooldowns"][eff_pool] = {
+                "refusal_streak": streak,
+                "last_backoff_s": round(cooldown_s, 3),
+                "updated_at": _utc_now(),
+            }
+            slot.refusals_on_target += 1
+
+            will_retry = False
+            if slot.target_idx + 1 < len(slot.targets):
+                next_fb = slot.targets[slot.target_idx + 1]
+                after_refusals = next_fb[3]
+                if slot.refusals_on_target >= after_refusals:
+                    prev_card = eff_card
+                    slot.fallback_reason = "refused-capacity (%d refusal(s) on %s)" % (slot.refusals_on_target, prev_card)
+                    slot.target_idx += 1
+                    slot.refusals_on_target = 0
+                    rec["fallback_used"] = True
+                    rec["fallback_reason"] = slot.fallback_reason
+                    log("queue: %s switching to fallback %s (%s) after %s"
+                        % (job.job_id, next_fb[0], next_fb[1] or "cpu", slot.fallback_reason))
+                    will_retry = True
+                elif slot.refusals_on_target < max(1 + eff_cap_retries, after_refusals):
+                    will_retry = True
+            elif slot.refusals_on_target <= eff_cap_retries:
+                will_retry = True
+
+            if will_retry:
+                archived = _archive_attempt_dir(slot.out_dir, refusal_receipt=attempt_rec)
+                attempt_rec["archived_dir"] = str(archived)
+                rec["state"] = "retrying"
+                rec["error"] = err_msg
+                # Keep pending ordered by original job index; other ready pools run ahead while this pool cools down.
+                insert_at = next((i for i, s in enumerate(pending) if s.idx > slot.idx), len(pending))
+                pending.insert(insert_at, slot)
+                write_json_atomic(state_file, queue_state)
+                continue
+        elif live_mode:
+            pool_refusal_streak[eff_pool] = 0
+            pool_cooldown_until.pop(eff_pool, None)
 
         rec["error"] = err_msg
         write_json_atomic(state_file, queue_state)
@@ -372,20 +785,26 @@ def run_queue(
         if r.get("outcome_bucket") in counts:
             counts[r["outcome_bucket"]] += 1
     all_stopped = all(
-        r.get("session_stopped_confirmed") is not False and not (Path(r["out_dir"]) / "session_open.json").is_file()
+        r.get("session_stopped_confirmed") is not False
+        and not (Path(r["out_dir"]) / "session_open.json").is_file()
+        and not (Path(r["out_dir"]) / "stop_pending.json").is_file()
         for r in records
     )
     ok = (
         queue_state["halted_reason"] is None
         and all(
-            (r["status"] == "dry_run" if dry else r["status"] == "done")
+            (r["status"] in ("dry_run", "done") if dry else r["status"] == "done")
             and r.get("session_stopped_confirmed") is True
             for r in records
         )
     )
     queue_state["finished_at"] = _utc_now()
     queue_state["counts"] = counts
+    queue_state["resumed_count"] = sum(1 for r in records if r.get("resumed"))
     queue_state["spend_ccu_total"] = round(sum(float(r.get("spend_ccu") or 0.0) for r in records), 6)
+    queue_state["spend_ccu_this_run"] = round(
+        sum(float(r.get("spend_ccu") or 0.0) for r in records if not r.get("resumed")), 6
+    )
     queue_state["all_stopped_confirmed"] = all_stopped
     queue_state["exit_code"] = 0 if ok else 2
     write_json_atomic(state_file, queue_state)
@@ -393,6 +812,8 @@ def run_queue(
 
 
 __all__ = [
+    "DEFAULT_CAPACITY_BACKOFF_S",
+    "FallbackTarget",
     "OUTCOME_BUCKETS",
     "QueueJobSpec",
     "QueueSpec",
