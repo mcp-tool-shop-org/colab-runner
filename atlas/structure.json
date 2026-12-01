@@ -43,7 +43,7 @@
       "files": [
         {
           "constantOnly": true,
-          "hash": "9d9a97817df8104655427cb8d6dc936e959c7cacc584261d399ef1d4d3753e18",
+          "hash": "58ca063c3b320e9aa989511a3252e337a5e7618c7f44115111d156b11fc136b4",
           "path": "colab_runner/__init__.py"
         },
         {
@@ -1855,7 +1855,7 @@
           "path": ".polyglot-pins.json"
         },
         {
-          "hash": "36db70bb4954a3b8588b6a11279cae0ad110daf88c1e6402eff097937b16139a",
+          "hash": "b50d7ffd83e2ec20a835ee652c419ecb2eea55ac21342a3e6c878288aa79fead",
           "path": "CHANGELOG.md"
         },
         {
@@ -1883,7 +1883,7 @@
           "path": "README.ja.md"
         },
         {
-          "hash": "62e34b894d1f9b783a7079ce626dd71e2ead6d3e939c9c7bb6573f07aa9810f9",
+          "hash": "11a4032e204de988479d1dc869c20efad2b766839a4a4a8adddde40684adc6a5",
           "path": "README.md"
         },
         {
@@ -1911,7 +1911,7 @@
           "path": "codecov.yml"
         },
         {
-          "hash": "4f70c627d66a0422b8706b4d7409df4cbdf748eef24f9c4deeab980bfc3188b1",
+          "hash": "b66e20cb904e49d7fd8e92469bfd23e9af6209702f42409cdcf000713635cc23",
           "path": "pyproject.toml"
         },
         {
@@ -2414,7 +2414,7 @@
           "testFramework": "unittest"
         },
         {
-          "hash": "eec1074d5fbbfbb9d1cff2e00489b17c187fb145e2c9cb44d770392e300bdd09",
+          "hash": "b84295f180242b5cb09ee0f9c0abaef0280b4a08ba37c0d2e47fbab69e4560ec",
           "importOrder": [
             "colab_runner/__main__.py",
             "tests/test_tokens.py",
@@ -2932,7 +2932,7 @@
   ],
   "engine": "1.26.0",
   "generatedFrom": {
-    "commit": "f5423b1742fa6bb6b8629df79509f4f023c20f55",
+    "commit": "f0bc64ac1d90db907fc0ced818fea21743e2fae1",
     "tracked": 104
   },
   "landings": [
@@ -3400,7 +3400,7 @@
   "testFiles": 25,
   "unassigned": [
     {
-      "hash": "6dd5b763b094aaec92492f0f290b39434a72601c562b8dd8616a3143bff0ae6c",
+      "hash": "c6faf5b3868e749cca1fdd02529daa4f63fe7207c674d8cb2c8b1ef2a47a730a",
       "path": "docs/reference.md"
     },
     {

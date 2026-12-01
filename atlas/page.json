@@ -17,80 +17,24 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 10,
-      "changed": 9,
+      "added": 0,
+      "changed": 6,
       "moved": 0,
       "parts": 3,
       "removed": 0
     },
     "items": [
       {
-        "kind": "landing",
-        "sentence": "examples/l4_perturbation_hardening/colab-window.toml is now read by examples/l4_perturbation_hardening/README.md and examples/multi_pool_queue.toml.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/colab-window.toml",
-          "examples/l4_perturbation_hardening/README.md",
-          "examples/multi_pool_queue.toml"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "examples/l4_perturbation_hardening/run_perturbation_eval.py is now read by examples/l4_perturbation_hardening/colab-window.toml.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/run_perturbation_eval.py",
-          "examples/l4_perturbation_hardening/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "examples/l4_perturbation_hardening/seed_items.jsonl is now read by examples/l4_perturbation_hardening/colab-window.toml.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/seed_items.jsonl",
-          "examples/l4_perturbation_hardening/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 4 more new writers and readers of places.",
-        "subjects": []
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/l4_perturbation_hardening/README.md is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/README.md"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/l4_perturbation_hardening/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/l4_perturbation_hardening/run_perturbation_eval.py is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/l4_perturbation_hardening/run_perturbation_eval.py"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "And 6 more new files that belong to no part.",
-        "subjects": []
-      },
-      {
         "kind": "counts",
-        "sentence": "10 files added and 9 changed content, across 3 parts.",
+        "sentence": "Nothing structural changed since 2026-12-01; 6 files changed content.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "35d10132bc65be6ae3b6312492d81f66505a91e4",
-      "generatedAt": "2026-12-01T11:08:18.046Z"
+      "commit": "f5423b1742fa6bb6b8629df79509f4f023c20f55",
+      "generatedAt": "2026-12-01T15:04:28.177Z"
     },
-    "unchanged": false
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -124,21 +68,6 @@
       "shared": 5
     },
     {
-      "a": "colab_runner/launcher.py",
-      "b": "tests/test_cards_and_manifest.py",
-      "either": 8,
-      "partLabels": [
-        "colab_runner",
-        "tests"
-      ],
-      "parts": [
-        "colab_runner",
-        "tests"
-      ],
-      "relation": "b-imports-a",
-      "shared": 5
-    },
-    {
       "a": "tests/test_cards_and_manifest.py",
       "b": "tests/test_launcher.py",
       "either": 7,
@@ -154,9 +83,24 @@
       "shared": 4
     },
     {
-      "a": "colab_runner/colab_cli.py",
-      "b": "colab_runner/errors.py",
-      "either": 10,
+      "a": "colab_runner/launcher.py",
+      "b": "colab_runner/manifest.py",
+      "either": 9,
+      "partLabels": [
+        "colab_runner",
+        "colab_runner"
+      ],
+      "parts": [
+        "colab_runner",
+        "colab_runner"
+      ],
+      "relation": "inside",
+      "shared": 5
+    },
+    {
+      "a": "colab_runner/launcher.py",
+      "b": "colab_runner/queue.py",
+      "either": 9,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -175,7 +119,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "f5423b1742fa6bb6b8629df79509f4f023c20f55",
+  "commit": "f0bc64ac1d90db907fc0ced818fea21743e2fae1",
   "defaultBranch": "main",
   "derived": "4 parts, mostly Python (46 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
@@ -288,7 +232,7 @@
   "edges": [],
   "engine": "1.26.0",
   "generated": [],
-  "generatedAt": "2026-12-01T15:04:28.177Z",
+  "generatedAt": "2026-12-01T15:47:38.290Z",
   "limits": [
     "6 writes and 16 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",

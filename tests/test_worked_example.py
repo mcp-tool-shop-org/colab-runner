@@ -25,6 +25,9 @@ TPU_EXAMPLE_SPEC = TPU_EXAMPLE_DIR / "colab-window.toml"
 L4_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "l4_perturbation_hardening"
 L4_EXAMPLE_SPEC = L4_EXAMPLE_DIR / "colab-window.toml"
 
+REPRO_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "repo_repro_audit"
+REPRO_EXAMPLE_SPEC = REPRO_EXAMPLE_DIR / "colab-window.toml"
+
 MULTI_POOL_QUEUE_SPEC = Path(__file__).resolve().parents[1] / "examples" / "multi_pool_queue.toml"
 
 
@@ -367,6 +370,78 @@ class TpuL4AndMultiPoolExamplesTest(unittest.TestCase):
             qstate = json.loads((q_cpu / "queue_state.json").read_text(encoding="utf-8"))
             self.assertEqual(qstate["resumed_count"], 3)
             self.assertEqual(qstate["spend_ccu_this_run"], 0.0)
+
+    def test_repo_repro_audit_slicer_dry_and_local_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Verify deterministic slicer skips tests/vendored dirs and prioritizes atlas untested files
+            fake_repo = root / "fake_repo"
+            (fake_repo / "atlas").mkdir(parents=True)
+            (fake_repo / "src").mkdir(parents=True)
+            (fake_repo / "tests").mkdir(parents=True)
+            (fake_repo / "atlas" / "structure.json").write_text(
+                json.dumps({"untested": ["src/hot.py"]}), encoding="utf-8"
+            )
+            (fake_repo / "src" / "hot.py").write_text(
+                "\n".join(["def compute_hot(x):", "    return x + 1"] + [f"    # pad {i}" for i in range(15)]) + "\n",
+                encoding="utf-8",
+            )
+            (fake_repo / "src" / "tested.py").write_text(
+                "\n".join(["def compute_ok(x):", "    return x * 2"] + [f"    # pad {i}" for i in range(40)]) + "\n",
+                encoding="utf-8",
+            )
+            (fake_repo / "tests" / "test_hot.py").write_text("def test_noop():\n    assert True\n" * 10, encoding="utf-8")
+
+            slices_out = root / "slices.jsonl"
+            s_res = subprocess.run(
+                [sys.executable, str(REPRO_EXAMPLE_DIR / "slice_repo.py"), "--repo", str(fake_repo), "--out", str(slices_out)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(s_res.returncode, 0, s_res.stderr)
+            s_rows = [json.loads(ln) for ln in slices_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual([r["path"] for r in s_rows], ["src/hot.py", "src/tested.py"])
+            self.assertTrue(s_rows[0]["atlas_untested"])
+            self.assertIn("compute_hot", s_rows[0]["symbols"])
+
+            # 2. Verify --dry through shipped colab-runner CLI
+            dry_dir = root / "repro-dry"
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["launch", "--spec", str(REPRO_EXAMPLE_SPEC), "--out-dir", str(dry_dir), "--dry"])
+            self.assertEqual(rc, 0, err.getvalue())
+            plan = json.loads((dry_dir / "dry_run_plan.json").read_text(encoding="utf-8"))
+            self.assertEqual((plan["card"], plan["shape"], plan["budget"]["max_rate"]), ("L4", "standard", 2.5))
+
+            if os.name != "posix":
+                self.skipTest("local-cpu VM execution requires POSIX bash/nohup")
+
+            # 3. Verify --local-cpu executes the real sandbox verifier + anti-cheese filter end-to-end
+            cpu_dir = root / "repro-cpu"
+            out2, err2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                rc2 = main(["launch", "--spec", str(REPRO_EXAMPLE_SPEC), "--out-dir", str(cpu_dir), "--local-cpu", "--quiet"])
+            self.assertEqual(rc2, 0, err2.getvalue())
+            outcome = json.loads((cpu_dir / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(outcome["status"], "done")
+            self.assertEqual(outcome["missing_outputs"], [])
+
+            funnel = json.loads((cpu_dir / "collected" / "audit_funnel.json").read_text(encoding="utf-8"))
+            self.assertEqual(funnel["candidates_total"], 5)
+            self.assertEqual(funnel["verified_repros"], 1)
+            self.assertEqual(
+                funnel["discards"],
+                {
+                    "discard_passed_on_main": 1,
+                    "discard_mocked_target": 1,
+                    "discard_unused_target": 1,
+                    "discard_bad_harness": 1,
+                },
+            )
+            repros = json.loads((cpu_dir / "collected" / "verified_repros.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(repros), 1)
+            self.assertTrue((cpu_dir / "collected" / repros[0]["repro_file"]).is_file())
 
 
 if __name__ == "__main__":

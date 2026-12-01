@@ -1,0 +1,52 @@
+schema_version = 1
+
+[project]
+repo = "mcp-tool-shop-org/colab-runner"
+study = "repo-repro-audit-demo"
+job = "repo_repro_audit"
+line = "worked-examples"
+purpose = "Worked example: L4 test-verified open-weight bug-reproducer audit with zero-noise sandbox filtering"
+description = "Slices target source hotspots, generates candidate failing tests with an Apache-2.0 coder model, and keeps only sandbox-verified real bug reproducers"
+
+[compute]
+card = "L4"
+shape = "standard"
+max_rate = 2.5
+cap = 4.0
+wall_s = 1800
+poll_s = 0.5
+setup_stall_s = 300
+progress_stall_s = 300
+
+[inputs]
+root = "."
+files = [
+  { src = "slice_repo.py", dst = "slice_repo.py" },
+  { src = "run_repro_audit.py", dst = "run_repro_audit.py" },
+  { src = "sample_target", dst = "sample_target" },
+]
+
+[job]
+setup = [
+  "python3 run_repro_audit.py --mode validate-setup --target sample_target",
+]
+run = [
+  "python3 run_repro_audit.py --mode gpu --target sample_target",
+]
+cpu_dry_run = [
+  "python3 run_repro_audit.py --mode local-cpu --target sample_target",
+]
+progress_glob = "progress/slice_*"
+
+[outputs]
+collect = [
+  "audit_funnel.json",
+  "verified_repros.json",
+  "audit_summary.md",
+  "repros",
+]
+salvage = [
+  "setup.log",
+  "audit_funnel.json",
+  "verified_repros.json",
+]
