@@ -1,0 +1,41 @@
+schema_version = 1
+
+[project]
+repo = "mcp-tool-shop-org/colab-runner"
+study = "quiet-setup-per-unit-demo"
+job = "quiet_setup_demo"
+line = "worked-examples"
+purpose = "Worked example: a quiet, heartbeat-ticked setup step and per-unit progress for a growing JSONL output"
+description = "Synthetic setup-phase heartbeat ticker plus a run phase emitting per-unit progress markers and one growing results.jsonl"
+
+[compute]
+card = "CPU"
+cap = 2.0
+wall_s = 60
+poll_s = 0.1
+
+[inputs]
+root = "."
+files = [
+  { src = "quiet_setup.sh", dst = "quiet_setup.sh" },
+  { src = "run_units.py", dst = "run_units.py" },
+]
+
+[job]
+setup = [
+  "bash quiet_setup.sh",
+]
+run = [
+  "python3 run_units.py",
+]
+progress_glob = "progress/unit_*"
+env = []
+
+[outputs]
+collect = [
+  "results.jsonl",
+]
+salvage = [
+  "setup.log",
+  "results.jsonl",
+]

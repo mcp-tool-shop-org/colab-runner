@@ -110,6 +110,13 @@ tmp.write_text("run\n", encoding="utf-8")
 os.replace(tmp, out / "phase.txt")
 ```
 
+**Worked example: a quiet setup step and per-unit progress.** `examples/quiet_setup_per_unit/` (plus the
+[merchant-league seats example](../getting-started/)) shows the job's side of this contract end to end: a
+background heartbeat ticker keeps `setup.log` growing during a long, silent setup command and is stopped by a
+`trap ... EXIT` the moment that command returns, and a per-unit progress marker file
+(`$CR_OUT_DIR/progress/unit_NNNN`, holding `1`) is written for every finished unit so `CR_PROGRESS_GLOB`'s sum
+moves even when the job's native output is one growing JSONL file whose own leading integer never changes.
+
 Secrets, the download scrub and the quarantine are on the [Security](../security/) page.
 
 **Salvage** is a Python-API hook only: `Runner.run(..., salvage=callable)` runs it on every end but `done`, before the stop. The
