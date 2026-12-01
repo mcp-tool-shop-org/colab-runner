@@ -56,6 +56,9 @@ CODES: dict[str, Code] = {
     "DEAD_CONFIRM_INVALID": Code("pass dead_confirm as a whole number of 1 or more", _FIX),
     "SETTING_INVALID": Code("pass the Runner setting the message names as a finite number in its range", _FIX),
     "NOTHING_TO_RUN": Code("pass script= (--script) or hold_s= (--hold-s)", _FIX),
+    "LANE_FIELDS_INVALID": Code(
+        "pass extra (or --lane-fields) as a JSON object: a dict of string keys to JSON-safe values, or omit it",
+        _FIX),
     "RESIDENT_MAX_INVALID": Code("pass CR_RESIDENT_MAX_S as a finite number of seconds greater than 0, or leave it "
                                  "out (the window's length is the default)", _FIX),
     "OUT_DIR_NOT_EMPTY": Code("pass an --out-dir that does not exist yet, or is empty: a new one for each run", _FIX),

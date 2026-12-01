@@ -162,6 +162,36 @@ BYTE_TOKEN_PATTERNS: list[tuple[str, re.Pattern[bytes]]] = [
     for i, (p, _) in enumerate(lg.TOKEN_SCRUB_PATTERNS)
 ]
 
+# Issue #19: token families the vendored library does not cover, layered on top of it (never inside
+# launch_guards.py, which is pinned byte-for-byte; see window_lib/PROVENANCE.md). Each entry is
+# (name, text pattern, replacement); applied after the library's own patterns, in order, by
+# `scrub_extra_tokens`, and exported into the VM cells by `runner._scrub_source` the same way the library's
+# own patterns are, so the VM scrubs with the identical rules.
+EXTRA_TOKEN_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
+    ("ya29", re.compile(r"\b(ya29\.)[A-Za-z0-9._-]+"), r"\1[REDACTED]"),  # Google OAuth access token
+    ("google_refresh_token", re.compile(r"\b(1//)[A-Za-z0-9._-]{10,}"), r"\1[REDACTED]"),  # Google OAuth refresh token
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "[REDACTED]"),
+    ("hf_token_env", re.compile(r"(HF_TOKEN=)[^\s&\"']+"), r"\1[REDACTED]"),  # HF_TOKEN=<value> assignments
+    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[REDACTED]"),  # ghp_/gho_/ghu_/ghs_/ghr_
+    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED]"),  # fine-grained PAT
+]
+
+# The byte twins of EXTRA_TOKEN_PATTERNS, kept separate from BYTE_TOKEN_PATTERNS (whose length is pinned to
+# len(lg.TOKEN_SCRUB_PATTERNS) by tests/test_tokens.py): binary_token_hit checks both.
+EXTRA_BYTE_TOKEN_PATTERNS: list[tuple[str, re.Pattern[bytes]]] = [
+    (name, re.compile(_byte_twin_source(p.pattern), p.flags & ~re.UNICODE))
+    for name, p, _ in EXTRA_TOKEN_PATTERNS
+]
+
+
+def scrub_extra_tokens(text: str) -> str:
+    """The extra token families (EXTRA_TOKEN_PATTERNS), applied after the vendored library's own scrub."""
+    out = text
+    for _name, pattern, repl in EXTRA_TOKEN_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
 # The binary scan's one departure from the twins: `Bearer` + space + a word is ordinary prose ("Flame Bearer of the
 # North"), and a render's metadata carries its prompt. In a binary, a Bearer hit counts only when the run after the
 # spaces is token-shaped: at least BEARER_TOKEN_MIN characters of the pattern's own class [A-Za-z0-9._-], using at
@@ -193,13 +223,17 @@ def _bearer_hit(bpat: re.Pattern[bytes], data: bytes) -> bool:
 
 
 def binary_token_hit(data: bytes) -> Optional[str]:
-    """The name of the first token pattern a binary file's bytes match, or None: every byte twin, with the Bearer
-    twin's value required to be token-shaped."""
+    """The name of the first token pattern a binary file's bytes match, or None: every byte twin (the library's,
+    then the extra families of EXTRA_BYTE_TOKEN_PATTERNS), with the Bearer twin's value required to be
+    token-shaped."""
     for name, bpat in BYTE_TOKEN_PATTERNS:
         if name == BEARER_NAME:
             if _bearer_hit(bpat, data):
                 return name
         elif bpat.search(data):
+            return name
+    for name, bpat in EXTRA_BYTE_TOKEN_PATTERNS:
+        if bpat.search(data):
             return name
     return None
 
@@ -288,12 +322,13 @@ def scrub_home_paths(text: Optional[str]) -> str:
 
 def scrub(text: Optional[str]) -> str:
     """Tokens and home paths: for text written to logs, JSON records and the terminal."""
-    return scrub_home_paths(lg.scrub_colab_tokens(text or ""))
+    return scrub_home_paths(scrub_tokens(text))
 
 
 def scrub_tokens(text: Optional[str]) -> str:
-    """Tokens only: for CLI output the runner still parses, whose local paths must stay intact."""
-    return lg.scrub_colab_tokens(text or "")
+    """Tokens only (the vendored library's, then the extra families): for CLI output the runner still parses,
+    whose local paths must stay intact."""
+    return scrub_extra_tokens(lg.scrub_colab_tokens(text or ""))
 
 
 @dataclass
@@ -742,7 +777,7 @@ def scrub_local(
             continue
         if not is_binary_bytes(data):
             raw = io.StringIO(data.decode("utf-8"), newline=None).read()
-            scrubbed = lg.scrub_colab_tokens(raw)
+            scrubbed = scrub_tokens(raw)
             if scrubbed != raw:
                 try:
                     p.write_text(scrubbed, encoding="utf-8", newline="\n")
@@ -796,7 +831,8 @@ def cli_from_env() -> Colab:
 
 __all__ = [
     "BEARER_TOKEN_MIN", "BYTE_TOKEN_PATTERNS", "BackgroundCall", "BinaryDownloadRefused", "Colab", "CliResult",
-    "KILL_WAIT_S", "QuarantineEscape", "TIMEOUT_RC", "bare_quarantine_dir", "binary_token_hit", "cli_from_env",
-    "default_quarantine_dir", "env_preamble", "is_binary_bytes", "kernel_timeout", "kill_group",
-    "parse_sessions_output", "scrub", "scrub_home_paths", "scrub_tokens", "scrub_local", "token_shaped", "write_cell",
+    "EXTRA_BYTE_TOKEN_PATTERNS", "EXTRA_TOKEN_PATTERNS", "KILL_WAIT_S", "QuarantineEscape", "TIMEOUT_RC",
+    "bare_quarantine_dir", "binary_token_hit", "cli_from_env", "default_quarantine_dir", "env_preamble",
+    "is_binary_bytes", "kernel_timeout", "kill_group", "parse_sessions_output", "scrub", "scrub_extra_tokens",
+    "scrub_home_paths", "scrub_tokens", "scrub_local", "token_shaped", "write_cell",
 ]

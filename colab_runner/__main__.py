@@ -109,6 +109,11 @@ def _run_parser() -> argparse.ArgumentParser:
              "every command line (repeatable). Values reach the VM inside the cell file, never as arguments. "
              "CR_RUN_ID is reserved (RUN_ID_RESERVED).",
     )
+    p.add_argument(
+        "--lane-fields",
+        help="path to a JSON file holding a JSON object: a lane's own metadata, carried (scrubbed) into "
+             "runner_result.json's extra field (null when omitted).",
+    )
     _add_levels(p)
     return p
 
@@ -142,6 +147,23 @@ def kit_env(items: list[str]) -> dict:
             value = os.environ[name]
         env[name] = value
     return env
+
+
+def load_lane_fields(path: Optional[str]) -> Optional[dict]:
+    """`--lane-fields PATH`: a JSON object read from `path`, or None when `path` is falsy. A missing/unreadable file
+    or invalid JSON is refused by name (LANE_FIELDS_INVALID) before any `colab` call; a non-object JSON value (an
+    array, a string, ...) is returned as-is and refused the same way, by Runner.run's own check, for one message."""
+    if not path:
+        return None
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Refused("LANE_FIELDS_INVALID", "--lane-fields %s could not be read (%s: %s)"
+                      % (path, type(exc).__name__, exc)) from None
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise Refused("LANE_FIELDS_INVALID", "--lane-fields %s is not valid JSON (%s)" % (path, exc)) from None
 
 
 def _err(line: str) -> None:
@@ -208,6 +230,7 @@ def run_command(argv: list[str]) -> int:
         if args.cleanup_bound_s is None:
             raise Refused("CLEANUP_BOUND_REQUIRED", "--cleanup-bound-s is required: the cap reserves the cleanup's cost")
         env = kit_env(args.env)
+        extra = load_lane_fields(args.lane_fields)
         guard = SpendGuard(
             max_rate=args.max_rate, cap=args.cap, margin=args.margin, cleanup_bound_s=args.cleanup_bound_s,
             pre_open_rate=args.pre_open_rate, pre_open_assignments=args.pre_open_assignments,
@@ -219,6 +242,7 @@ def run_command(argv: list[str]) -> int:
             script=args.script, hold_s=args.hold_s, heartbeat_s=args.heartbeat_s, env=env, wall_s=args.wall_s,
             guard=guard, progress_stall_s=args.progress_stall_s, setup_stall_s=args.setup_stall_s,
             resident=args.resident, unreachable_polls=args.unreachable_polls, unreachable_s=args.unreachable_s,
+            extra=extra,
         )
     except Refused as exc:
         return _refused(exc)
