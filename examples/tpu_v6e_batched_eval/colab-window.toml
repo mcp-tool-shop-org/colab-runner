@@ -1,0 +1,56 @@
+schema_version = 1
+
+[project]
+repo = "mcp-tool-shop-org/colab-runner"
+study = "tpu-v6e-batched-eval-demo"
+job = "tpu_v6e_eval"
+line = "worked-examples"
+purpose = "Worked example: TPU v6e-1 batched evaluation with persistent XLA cache, prompt-length bucketing, and tpu-info duty-cycle probe"
+description = "Batched prompt evaluation for Colab V6E1 showing XLA/vLLM persistent compilation caches, power-of-2 length bucketing, and tpu-info telemetry"
+
+[compute]
+card = "V6E1"
+shape = "standard"
+max_rate = 4.5
+cap = 5.0
+wall_s = 1800
+poll_s = 0.5
+setup_stall_s = 300
+progress_stall_s = 300
+
+[inputs]
+root = "."
+files = [
+  { src = "prompts.jsonl", dst = "prompts.jsonl" },
+  { src = "run_tpu_eval.py", dst = "run_tpu_eval.py" },
+]
+
+[job]
+env = [
+  "JAX_COMPILATION_CACHE_DIR=/content/xla_cache",
+  "JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES=0",
+  "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=1",
+  "VLLM_CACHE_ROOT=/content/vllm_cache",
+]
+setup = [
+  "python3 run_tpu_eval.py --mode setup-cache",
+]
+run = [
+  "python3 run_tpu_eval.py --mode tpu",
+]
+cpu_dry_run = [
+  "python3 run_tpu_eval.py --mode local-cpu",
+]
+progress_glob = "progress/bucket_*"
+
+[outputs]
+collect = [
+  "eval_summary.json",
+  "eval_results.jsonl",
+  "tpu_telemetry.json",
+]
+salvage = [
+  "setup.log",
+  "eval_results.jsonl",
+  "tpu_telemetry.json",
+]

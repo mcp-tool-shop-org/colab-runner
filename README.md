@@ -12,7 +12,7 @@
   <a href="https://mcp-tool-shop-org.github.io/colab-runner/"><img src="https://img.shields.io/badge/Landing_Page-live-blue" alt="Landing Page"></a>
 </p>
 
-Run a script on a paid Google Colab GPU from your own machine, with a hard spending limit, and get the results
+Run a script on a paid Google Colab GPU or TPU from your own machine, with a hard spending limit, and get the results
 back. You describe the job in a small file; colab-runner opens the session, runs the job, brings the outputs home,
 stops the session and writes down what it cost.
 
@@ -27,7 +27,10 @@ stops the session and writes down what it cost.
 - **The session is always stopped.** Every way a run can end tries to stop the session. If your machine dies
   mid-run, `stop --out-dir` closes it later.
 - **Tokens stay out of the results.** Logs and downloaded files are scrubbed of access tokens before they land.
-- **A record of every run.** `outcome.json` in the output folder says how the run ended and what it cost.
+- **Multi-pool unattended queues.** `queue run` runs GPU (`T4`, `L4`, `G4`, `A100`) and TPU (`V5E1`, `V6E1`) jobs with
+  per-card capacity backoff, `--resume`, a pre-open `--min-balance` floor, and opt-in non-comparative fallback routing.
+- **A record of every run.** `outcome.json` and `vm_card.json` in the output folder record host/accelerator telemetry,
+  how the run ended, and what it cost.
 - **Publishing is yours.** colab-runner never uploads anything. To share outputs, use Hugging Face's `hf upload`
   (see [docs/reference.md](docs/reference.md)).
 
@@ -55,7 +58,7 @@ study = "first-try"      # required: a name for this line of work
 job = "train_01"
 
 [compute]
-card = "L4"        # CPU, T4, L4, G4 or A100
+card = "L4"        # CPU, T4, L4, G4, A100, V5E1 or V6E1
 shape = "standard"
 max_rate = 2.5     # expected compute units per hour
 cap = 5.0          # never spend more than this

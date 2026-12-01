@@ -138,13 +138,20 @@ tmp.write_text("run\n", encoding="utf-8")
 os.replace(tmp, out / "phase.txt")
 ```
 
-**Worked example: a quiet setup step and per-unit progress.** `examples/quiet_setup_per_unit/` wraps a long,
-silent setup command (a venv sync, a model download) with a background heartbeat ticker that keeps
-`setup.log` growing, stopped cleanly by a `trap ... EXIT` the moment the quiet command returns; and shows
-per-unit progress for a payload whose native output is one growing JSONL file (so its first integer never
-moves): one small marker file per finished unit under `$CR_OUT_DIR/progress/unit_NNNN`, each holding `1`, so
-`CR_PROGRESS_GLOB`'s sum of first integers moves on every unit instead of stalling on the JSONL file's
-constant leading field.
+**Worked examples:**
+- `examples/quiet_setup_per_unit/` wraps a long, silent setup command (a venv sync, a model download) with a background
+  heartbeat ticker that keeps `setup.log` growing, stopped cleanly by a `trap ... EXIT` the moment the quiet command
+  returns; and shows per-unit progress for a payload whose native output is one growing JSONL file (so its first
+  integer never moves): one small marker file per finished unit under `$CR_OUT_DIR/progress/unit_NNNN`, each holding
+  `1`, so `CR_PROGRESS_GLOB`'s sum of first integers moves on every unit instead of stalling on the JSONL file's
+  constant leading field.
+- `examples/tpu_v6e_batched_eval/` targets Colab `V6E1` (`shape = "standard"`, `max_rate = 4.5`) with persistent XLA /
+  vLLM compilation cache env vars (`JAX_COMPILATION_CACHE_DIR`, `VLLM_CACHE_ROOT`), power-of-2 prompt-length bucketing,
+  and a non-fatal `tpu-info` duty-cycle probe (runnable offline via `--local-cpu`).
+- `examples/l4_perturbation_hardening/` targets Colab `L4` (`shape = "standard"`, `max_rate = 2.5`) with paired
+  GSM-NoOp and parametric perturbations scored via continuous log-prob margins (runnable offline via `--local-cpu`).
+- `examples/multi_pool_queue.toml` demonstrates a multi-pool queue combining `V6E1`, `L4`, and a non-comparative `G4`
+  job with opt-in `A100` fallback, `min_balance`, and per-card capacity backoff.
 
 **Secrets & binary-safe download scrub.** Pass a secret as `--env NAME`, with NAME set in the caller's environment. `--env NAME=VALUE`
 puts the value in the runner's own command line. Values reach the VM inside the uploaded notebook cell file, never as arguments to the `colab` CLI.
@@ -193,7 +200,19 @@ CLI has no salvage.
 (b) **wall** (`--wall-s`), or (c) **dead job** (`dead` after `dead_confirm` polls, `setup_stall`, `progress_stall`, or
 `unreachable`). Mid-run `colab usage` parse failures, missing `Active assignments` counts, rates below catalog floor, and
 mid-run rate drift are logged rather than killing the window; `--max-rate` is enforced against the session's rate only at
-open (`RATE_ABOVE_MAX`). The account balance is recorded and never prices the window.
+open (`RATE_ABOVE_MAX`), and optional `--min-balance` / `min_balance` is checked strictly pre-open before `colab new`
+(`BALANCE_BELOW_FLOOR`, `0.0` spend; unparseable `colab usage` logs a warning and continues). The account balance is
+recorded and never prices the window.
+
+**VM hardware gate & host telemetry (`vm_card.json`).** Every window captures real host `vcpus` and `ram_gib` into
+`vm_card.json` (on GPU, TPU, and CPU):
+- **GPU (`T4`, `L4`, `G4`, `A100`, `A100_80GB`):** verifies GPU model tokens, VRAM floor, and compute capability via
+  `nvidia-smi`; failures exit `42` (`CARD_CHECK_FAIL_RC`) and record `status = "card_mismatch"` (`CARD_MISMATCH`).
+- **TPU (`V5E1`, `V6E1`):** verifies a live TPU device is attached (via `/dev/accel*`, numeric `/dev/vfio/[0-9]*`,
+  `TPU_NAME`/`COLAB_TPU_ADDR`/`TPU_ACCELERATOR_TYPE`/`PJRT_DEVICE=TPU`, `tpu-info`, or a JAX fallback probe) and checks
+  for chip-generation mismatches instead of silently passing with `min_vram_mib = 0`; missing or mismatched TPU hardware
+  exits `42` and records `status = "card_mismatch"` (`CARD_MISMATCH`).
+- **CPU (`CPU` and `--local-cpu`):** records host `vcpus` and `ram_gib` into `<out-dir>/vm_card.json`.
 
 ## Platform requirement (`PLATFORM_UNSUPPORTED`)
 
@@ -211,10 +230,28 @@ A `line` is a short label that groups related runs (for example `feature-eval` o
   or tables (in window or queue manifests) are refused upfront with `SPEC_INVALID`.
 - **Unattended queues (`queue validate` / `queue run`):** declare `[[jobs]]` in a TOML/JSON queue manifest with per-job
   `spec`, `purpose`, `line`, `cap`, `max_rate`, and `wall_s`. `queue validate` verifies every spec. `queue run` shares
-  `launch`'s per-user state directory and `open.lock` by default (override with `state_dir` or `--state-dir`), respects
-  account/card pool ceilings through `launch_window` (`POOL_CEILING_REACHED` classifies as `refused-capacity`), enforces
-  single card per study (`CARD_MIX_REFUSED`), isolates per-job failures (stopping & recording before advancing to the next
-  job, halting only if a session stop cannot be confirmed), and writes `queue_state.json` plus `QUEUE_END`.
+  `launch`'s per-user state directory and `open.lock` by default (override with `state_dir` / `--state-dir` and
+  `out_root` / `--out-root`), respects account/card pool ceilings through `launch_window` (`POOL_CEILING_REACHED`
+  classifies as `refused-capacity`), enforces single card per study (`CARD_MIX_REFUSED`), isolates per-job failures
+  (stopping & recording before advancing to the next job, halting only if a session stop cannot be confirmed or the
+  pre-open balance floor trips), and writes `queue_state.json` plus `QUEUE_END`.
+- **Multi-pool resilience & resume (`[queue]` / CLI flags):**
+  - `capacity_retries` (`--capacity-retries`) and `capacity_backoff_s` (`--capacity-backoff-s`): retry pre-open
+    `refused-capacity` (`503`/`412`/`POOL_CEILING_REACHED`, `0.0` spend) with per-pool exponential cooldown so a `G4`
+    503 never blocks `L4`, `A100`, `V5E1`, or `V6E1` jobs in the same queue. Prior refusal receipts are preserved under
+    `<out-dir>.attempts/attempt-NN` so retries never collide with `OUT_DIR_NOT_EMPTY`.
+  - `--resume`: skip jobs whose `<out-dir>/outcome.json` already has `status == "done"` and
+    `session_stopped_confirmed == true` (halting with `STOP_NOT_CONFIRMED` if any job still has `session_open.json` or
+    `stop_pending.json`), archiving prior confirmed-stopped non-done attempts before retrying them.
+  - `min_balance` (`--min-balance`): strictly pre-open account balance floor checked before `colab new` (never mid-run).
+    When `colab usage` is parseable and `< min_balance`, refuses with `BALANCE_BELOW_FLOOR` (`0.0` spend) and halts
+    launching new jobs; when `colab usage` is unparseable, logs a warning and continues.
+  - **Opt-in non-comparative fallback (`comparative = false` + `[[jobs.fallback]]`):** declare `card`, `shape`,
+    `max_rate`, and optional `after_refusals` (default `1`) to route non-comparative volume jobs after pre-open capacity
+    refusals on the primary card. Any fallback on a job where `comparative` is omitted or `true` is refused upfront with
+    `FALLBACK_COMPARATIVE_REFUSED`, multi-job shared studies with GPU fallback are refused with `CARD_MIX_REFUSED`, and
+    sealed specs refuse unauthorized fallback cards with `SEALED_DESTINATION_REFUSED`. Effective card and fallback
+    reason are recorded in both `queue_state.json` and `outcome.json`.
 
 ## Chunked output download (`outputs.download_parts`)
 

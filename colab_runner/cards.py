@@ -144,7 +144,7 @@ CARDS: dict[str, CardSpec] = {
         min_rate=1.00,
         min_vram_mib=0,
         min_compute_cap=(0, 0),
-        name_tokens=(),
+        name_tokens=("V5E", "V5LITEPOD"),
     ),
     "V6E1": CardSpec(
         name="V6E1",
@@ -158,7 +158,7 @@ CARDS: dict[str, CardSpec] = {
         min_rate=1.00,
         min_vram_mib=0,
         min_compute_cap=(0, 0),
-        name_tokens=(),
+        name_tokens=("V6E", "TRILLIUM"),
     ),
     "H100": CardSpec(
         name="H100",
@@ -418,28 +418,115 @@ class StudyLedger:
 
 
 def vm_card_check_py(spec: CardSpec, *, min_vram_mib: Optional[int] = None) -> str:
-    """Return a self-contained stdlib Python snippet that verifies GPU name, VRAM, and compute capability on the VM."""
+    """Return a self-contained stdlib Python snippet that captures host vCPUs/RAM and verifies GPU or TPU hardware."""
     vram_floor = int(spec.min_vram_mib if min_vram_mib is None else min_vram_mib)
     min_cc = list(spec.min_compute_cap)
     tokens = list(spec.name_tokens)
-    return (
-        "import json, os, shutil, subprocess, sys\n"
+    accel_type = "cpu" if spec.cli_flag == "--cpu" else ("tpu" if spec.cli_flag == "--tpu" else "gpu")
+    header = (
+        "import glob, json, os, re, shutil, subprocess, sys\n"
         "from pathlib import Path\n"
         f"want_card = {spec.name!r}\n"
+        f"accel_type = {accel_type!r}\n"
         f"tokens = {tokens!r}\n"
-        f"min_vram = {vram_floor!r}\n"
-        f"min_cc = tuple({min_cc!r})\n"
         "out_dir = Path(os.environ.get('CR_OUT_DIR') or '.')\n"
         "out_dir.mkdir(parents=True, exist_ok=True)\n"
-        "_env_smi = (os.environ.get('CR_NVIDIA_SMI') or '').strip()\n"
-        "smi = _env_smi if (_env_smi and os.path.isabs(_env_smi) and os.path.exists(_env_smi)) else shutil.which(_env_smi or 'nvidia-smi')\n"
-        "rec = {'requested_card': want_card, 'ok': False, 'reason': '', 'gpu_name': None, "
-        "'vram_mib': None, 'compute_cap': None}\n"
+        "vcpus = os.cpu_count()\n"
+        "ram_gib = None\n"
+        "try:\n"
+        "    for _ln in Path('/proc/meminfo').read_text(encoding='utf-8', errors='replace').splitlines():\n"
+        "        if _ln.startswith('MemTotal:'):\n"
+        "            ram_gib = round(int(_ln.split()[1]) / (1024.0 * 1024.0), 2)\n"
+        "            break\n"
+        "except (OSError, ValueError):\n"
+        "    pass\n"
+        "if ram_gib is None and hasattr(os, 'sysconf'):\n"
+        "    try:\n"
+        "        _pages, _psize = os.sysconf('SC_PHYS_PAGES'), os.sysconf('SC_PAGE_SIZE')\n"
+        "        if _pages > 0 and _psize > 0:\n"
+        "            ram_gib = round((_pages * _psize) / (1024.0 ** 3), 2)\n"
+        "    except (ValueError, OSError):\n"
+        "        pass\n"
+        "rec = {'requested_card': want_card, 'accelerator_type': accel_type, 'ok': False, 'reason': '', "
+        "'vcpus': vcpus, 'ram_gib': ram_gib, 'gpu_name': None, 'vram_mib': None, 'compute_cap': None, "
+        "'tpu_detected': None, 'tpu_chip': None, 'tpu_signals': []}\n"
+        "def _write():\n"
+        "    (out_dir / 'vm_card.json').write_text(json.dumps(rec, indent=2) + '\\n', encoding='utf-8')\n"
         "def _fail(msg):\n"
         "    rec['reason'] = msg\n"
-        "    (out_dir / 'vm_card.json').write_text(json.dumps(rec, indent=2) + '\\n', encoding='utf-8')\n"
+        "    _write()\n"
         "    print('CR_CARD_MISMATCH: ' + msg, flush=True)\n"
         f"    raise SystemExit({CARD_CHECK_FAIL_RC})\n"
+    )
+    if accel_type == "cpu":
+        return header + (
+            "rec['ok'] = True\n"
+            "_write()\n"
+            "print(f'CR_CARD_OK: {want_card} (vcpus={vcpus}, ram_gib={ram_gib})', flush=True)\n"
+        )
+    if accel_type == "tpu":
+        return header + (
+            "signals = []\n"
+            "chip_texts = []\n"
+            "dev_dir = (os.environ.get('CR_TPU_DEV_DIR') or '/dev').strip() or '/dev'\n"
+            "for _p in sorted(glob.glob(os.path.join(dev_dir, 'accel*'))):\n"
+            "    signals.append('dev:' + os.path.basename(_p))\n"
+            "for _p in sorted(glob.glob(os.path.join(dev_dir, 'vfio', '*'))):\n"
+            "    if os.path.basename(_p).isdigit():\n"
+            "        signals.append('vfio:' + os.path.basename(_p))\n"
+            "for _ev in ('TPU_NAME', 'COLAB_TPU_ADDR', 'TPU_ACCELERATOR_TYPE'):\n"
+            "    _v = (os.environ.get(_ev) or '').strip()\n"
+            "    if _v:\n"
+            "        signals.append('env:' + _ev)\n"
+            "        if _ev == 'TPU_ACCELERATOR_TYPE':\n"
+            "            chip_texts.append(_v)\n"
+            "if (os.environ.get('PJRT_DEVICE') or '').strip().upper() == 'TPU':\n"
+            "    signals.append('env:PJRT_DEVICE=TPU')\n"
+            "_env_ti = (os.environ.get('CR_TPU_INFO') or '').strip()\n"
+            "ti = _env_ti if (_env_ti and os.path.isabs(_env_ti) and os.path.exists(_env_ti)) else shutil.which(_env_ti or 'tpu-info')\n"
+            "if ti:\n"
+            "    try:\n"
+            "        _tp = subprocess.run([ti], capture_output=True, text=True, timeout=15)\n"
+            "        _out = (_tp.stdout or '').strip()\n"
+            "        _low = _out.lower()\n"
+            "        if _tp.returncode == 0 and _out and not any(k in _low for k in ('no tpu', '0 chips', 'tpu chips: 0', 'no devices', 'no accelerator')):\n"
+            "            signals.append('tpu-info')\n"
+            "            chip_texts.append(_out)\n"
+            "    except (OSError, subprocess.SubprocessError):\n"
+            "        pass\n"
+            "if not signals and os.environ.get('CR_TPU_SKIP_JAX') != '1':\n"
+            "    try:\n"
+            "        import jax\n"
+            "        _devs = jax.devices('tpu')\n"
+            "        if _devs:\n"
+            "            _dk = str(getattr(_devs[0], 'device_kind', 'tpu'))\n"
+            "            signals.append(f'jax:{len(_devs)}:{_dk}')\n"
+            "            chip_texts.append(_dk)\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "rec['tpu_signals'] = signals\n"
+            "if not signals:\n"
+            "    rec['tpu_detected'] = False\n"
+            "    _fail(f'no live TPU device detected on VM for {want_card} (checked /dev/accel*, /dev/vfio/[0-9]*, TPU env, tpu-info, jax)')\n"
+            "rec['tpu_detected'] = True\n"
+            "_known = ('V2', 'V3', 'V4', 'V5E', 'V5LITEPOD', 'V5P', 'V6E', 'TRILLIUM')\n"
+            "_corpus = ' '.join(chip_texts).upper()\n"
+            "_matched = [g for g in _known if re.search(r'(?<![A-Z0-9])' + g + r'(?![A-Z])', _corpus)]\n"
+            "if _matched:\n"
+            "    rec['tpu_chip'] = ','.join(_matched)\n"
+            "elif (os.environ.get('TPU_ACCELERATOR_TYPE') or '').strip():\n"
+            "    rec['tpu_chip'] = os.environ['TPU_ACCELERATOR_TYPE'].strip()\n"
+            "if _matched and tokens and not any(t.upper() in _matched for t in tokens):\n"
+            "    _fail(f'expected TPU matching {tokens} for {want_card}, got {rec[\"tpu_chip\"]!r}')\n"
+            "rec['ok'] = True\n"
+            "_write()\n"
+            "print(f'CR_CARD_OK: {want_card} -> tpu ({signals}, vcpus={vcpus}, ram_gib={ram_gib})', flush=True)\n"
+        )
+    return header + (
+        f"min_vram = {vram_floor!r}\n"
+        f"min_cc = tuple({min_cc!r})\n"
+        "_env_smi = (os.environ.get('CR_NVIDIA_SMI') or '').strip()\n"
+        "smi = _env_smi if (_env_smi and os.path.isabs(_env_smi) and os.path.exists(_env_smi)) else shutil.which(_env_smi or 'nvidia-smi')\n"
         "if not smi:\n"
         "    _fail('nvidia-smi not found on VM for requested GPU ' + want_card)\n"
         "proc = subprocess.run([smi, '--query-gpu=name,memory.total,compute_cap', '--format=csv,noheader,nounits'], "
@@ -467,8 +554,8 @@ def vm_card_check_py(spec: CardSpec, *, min_vram_mib: Optional[int] = None) -> s
         "if cc < min_cc:\n"
         "    _fail(f'compute capability {parts[2]} below minimum {min_cc[0]}.{min_cc[1]} for {want_card}')\n"
         "rec['ok'] = True\n"
-        "(out_dir / 'vm_card.json').write_text(json.dumps(rec, indent=2) + '\\n', encoding='utf-8')\n"
-        "print(f'CR_CARD_OK: {want_card} -> {name} ({vram} MiB, cc={parts[2]})', flush=True)\n"
+        "_write()\n"
+        "print(f'CR_CARD_OK: {want_card} -> {name} ({vram} MiB, cc={parts[2]}, vcpus={vcpus}, ram_gib={ram_gib})', flush=True)\n"
     )
 
 

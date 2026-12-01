@@ -19,6 +19,14 @@ EXAMPLE_SPEC = EXAMPLE_DIR / "colab-window.toml"
 QUIET_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "quiet_setup_per_unit"
 QUIET_EXAMPLE_SPEC = QUIET_EXAMPLE_DIR / "colab-window.toml"
 
+TPU_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "tpu_v6e_batched_eval"
+TPU_EXAMPLE_SPEC = TPU_EXAMPLE_DIR / "colab-window.toml"
+
+L4_EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "examples" / "l4_perturbation_hardening"
+L4_EXAMPLE_SPEC = L4_EXAMPLE_DIR / "colab-window.toml"
+
+MULTI_POOL_QUEUE_SPEC = Path(__file__).resolve().parents[1] / "examples" / "multi_pool_queue.toml"
+
 
 class WorkedExampleTest(unittest.TestCase):
     def test_merchant_league_worked_example_dry_smoke_t4_and_local_cpu(self):
@@ -254,6 +262,111 @@ class QuietSetupPerUnitWorkedExampleTest(unittest.TestCase):
             self.assertEqual(progress_seq, sorted(progress_seq))
             self.assertGreater(len(set(progress_seq)), 1, "progress never advanced across units: %r" % progress_seq)
             self.assertEqual(progress_seq[-1], 5)
+
+
+class TpuL4AndMultiPoolExamplesTest(unittest.TestCase):
+    """Worked examples: TPU v6e batched eval, L4 perturbation hardening, and multi-pool queue."""
+
+    def test_tpu_v6e_batched_eval_dry_and_local_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dry_dir = root / "tpu-dry"
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["launch", "--spec", str(TPU_EXAMPLE_SPEC), "--out-dir", str(dry_dir), "--dry"])
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertIn("DRY_RUN_OK", out.getvalue())
+            plan = json.loads((dry_dir / "dry_run_plan.json").read_text(encoding="utf-8"))
+            self.assertEqual((plan["card"], plan["shape"]), ("V6E1", "standard"))
+            self.assertEqual(plan["budget"]["max_rate"], 4.5)
+            self.assertLessEqual(plan["budget"]["worst_case_total_spend"], 5.0)
+
+            if os.name != "posix":
+                self.skipTest("local-cpu VM execution requires POSIX bash/nohup")
+
+            cpu_dir = root / "tpu-cpu"
+            out2, err2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                rc2 = main(["launch", "--spec", str(TPU_EXAMPLE_SPEC), "--out-dir", str(cpu_dir), "--local-cpu", "--quiet"])
+            self.assertEqual(rc2, 0, err2.getvalue())
+            outcome = json.loads((cpu_dir / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(outcome["status"], "done")
+            self.assertTrue(outcome["session_stopped_confirmed"])
+            self.assertEqual(outcome["missing_outputs"], [])
+
+            vm_card = json.loads((cpu_dir / "vm_card.json").read_text(encoding="utf-8"))
+            self.assertEqual((vm_card["ok"], vm_card["accelerator_type"]), (True, "cpu"))
+            self.assertGreater(vm_card["vcpus"], 0)
+            self.assertGreater(vm_card["ram_gib"], 0.0)
+
+            summary = json.loads((cpu_dir / "collected" / "eval_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["items_total"], 8)
+            self.assertGreaterEqual(summary["unique_compiled_shapes"], 2)
+            self.assertEqual(summary["env"]["JAX_COMPILATION_CACHE_DIR"], "/content/xla_cache")
+            self.assertEqual(summary["env"]["VLLM_CACHE_ROOT"], "/content/vllm_cache")
+            self.assertTrue((cpu_dir / "collected" / "tpu_telemetry.json").is_file())
+
+    def test_l4_perturbation_hardening_dry_and_local_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dry_dir = root / "l4-dry"
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["launch", "--spec", str(L4_EXAMPLE_SPEC), "--out-dir", str(dry_dir), "--dry"])
+            self.assertEqual(rc, 0, err.getvalue())
+            plan = json.loads((dry_dir / "dry_run_plan.json").read_text(encoding="utf-8"))
+            self.assertEqual((plan["card"], plan["shape"], plan["budget"]["max_rate"]), ("L4", "standard", 2.5))
+
+            if os.name != "posix":
+                self.skipTest("local-cpu VM execution requires POSIX bash/nohup")
+
+            cpu_dir = root / "l4-cpu"
+            out2, err2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                rc2 = main(["launch", "--spec", str(L4_EXAMPLE_SPEC), "--out-dir", str(cpu_dir), "--local-cpu", "--quiet"])
+            self.assertEqual(rc2, 0, err2.getvalue())
+            outcome = json.loads((cpu_dir / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(outcome["status"], "done")
+            self.assertEqual(outcome["missing_outputs"], [])
+
+            summary = json.loads((cpu_dir / "collected" / "perturbation_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["items_total"], 6)
+            self.assertGreater(summary["binary_ties_gsm_noop"], 0)
+            self.assertEqual(summary["continuous_ties_gsm_noop"], 0)
+            self.assertLess(summary["mean_delta_gsm_noop"], 0.0)
+
+    def test_multi_pool_queue_example_validate_dry_local_cpu_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_v, err_v = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_v), contextlib.redirect_stderr(err_v):
+                rc_v = main(["queue", "validate", "--queue", str(MULTI_POOL_QUEUE_SPEC)])
+                rc_d = main([
+                    "queue", "run", "--queue", str(MULTI_POOL_QUEUE_SPEC),
+                    "--out-root", str(root / "q-dry"), "--dry",
+                ])
+            self.assertEqual((rc_v, rc_d), (0, 0), err_v.getvalue())
+            self.assertIn("QUEUE_VALID jobs=3", out_v.getvalue())
+            self.assertIn("QUEUE_END jobs=3 spend_ccu=0.000000 done=3", out_v.getvalue())
+
+            if os.name != "posix":
+                self.skipTest("local-cpu queue execution requires POSIX bash/nohup")
+
+            q_cpu = root / "q-cpu"
+            out_c, err_c = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_c), contextlib.redirect_stderr(err_c):
+                rc_c = main([
+                    "queue", "run", "--queue", str(MULTI_POOL_QUEUE_SPEC),
+                    "--out-root", str(q_cpu), "--local-cpu", "--quiet",
+                ])
+                rc_r = main([
+                    "queue", "run", "--queue", str(MULTI_POOL_QUEUE_SPEC),
+                    "--out-root", str(q_cpu), "--local-cpu", "--resume", "--quiet",
+                ])
+            self.assertEqual((rc_c, rc_r), (0, 0), err_c.getvalue())
+            qstate = json.loads((q_cpu / "queue_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(qstate["resumed_count"], 3)
+            self.assertEqual(qstate["spend_ccu_this_run"], 0.0)
 
 
 if __name__ == "__main__":

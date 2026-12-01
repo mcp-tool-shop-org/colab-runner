@@ -275,7 +275,7 @@ def _launch_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--spec", required=True, help="window spec (.toml or .json)")
     p.add_argument("--out-dir", required=True, help="must not exist yet, or be empty")
-    p.add_argument("--card", help="override compute.card (CPU, T4, L4, G4, A100)")
+    p.add_argument("--card", help="override compute.card (CPU, T4, L4, G4, A100, V5E1, V6E1)")
     p.add_argument("--shape", help="override compute.shape (standard or high-mem)")
     p.add_argument("--session", help="explicit Colab session name")
     p.add_argument("--cap", type=float, help="override compute.cap")
@@ -296,6 +296,10 @@ def _launch_parser() -> argparse.ArgumentParser:
     p.add_argument("--open-lock", help="path to cross-process open lock file")
     p.add_argument("--purpose", help="stated purpose for this window (overrides project.purpose)")
     p.add_argument("--line", help="line label for spend tracking (overrides project.line)")
+    p.add_argument(
+        "--min-balance", type=float,
+        help="pre-open account balance floor in compute units (checked before colab new, never mid-run)",
+    )
     _add_levels(p)
     return p
 
@@ -337,6 +341,7 @@ def launch_command(argv: list[str]) -> int:
             open_lock=args.open_lock,
             purpose=args.purpose,
             line=args.line,
+            min_balance=args.min_balance,
             colab=client,
             log=_log_for(args.level),
             trace=_trace_for(args.level),
@@ -457,7 +462,24 @@ def queue_command(argv: list[str]) -> int:
     p = ScrubbingParser(prog="colab_runner queue", description="Validate or run an unattended job queue.")
     p.add_argument("action", choices=("validate", "run"))
     p.add_argument("--queue", required=True, help="queue manifest (.toml or .json)")
+    p.add_argument("--out-root", help="override queue out_root directory")
     p.add_argument("--state-dir", help="state directory holding study_ledger.json and open.lock")
+    p.add_argument(
+        "--resume", action="store_true",
+        help="skip jobs whose out_dir/outcome.json already has status=done and session_stopped_confirmed=True",
+    )
+    p.add_argument(
+        "--min-balance", type=float,
+        help="pre-open account balance floor in compute units (checked before colab new, never mid-run)",
+    )
+    p.add_argument(
+        "--capacity-retries", type=int,
+        help="max per-tier retries on pre-open refused-capacity (overrides [queue].capacity_retries)",
+    )
+    p.add_argument(
+        "--capacity-backoff-s", type=float,
+        help="base per-card cooldown seconds on refused-capacity (overrides [queue].capacity_backoff_s)",
+    )
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry", action="store_true")
     mode.add_argument("--local-cpu", action="store_true")
@@ -466,13 +488,27 @@ def queue_command(argv: list[str]) -> int:
     try:
         q = QueueSpec.from_file(args.queue)
         if args.action == "validate":
-            _out("QUEUE_VALID jobs=%d out_root=%s" % (len(q.jobs), q.out_root))
+            from colab_runner.runner import require_number
+
+            if args.min_balance is not None:
+                require_number("SPEC_INVALID", "min_balance", args.min_balance, low=0.0, inclusive=True)
+            if args.capacity_retries is not None:
+                require_number("SPEC_INVALID", "capacity_retries", args.capacity_retries, low=0, inclusive=True, integer=True)
+            if args.capacity_backoff_s is not None:
+                require_number("SPEC_INVALID", "capacity_backoff_s", args.capacity_backoff_s, low=0.0, inclusive=True)
+            eff_out_root = Path(args.out_root).resolve() if args.out_root else q.out_root
+            _out("QUEUE_VALID jobs=%d out_root=%s" % (len(q.jobs), eff_out_root))
             return EXIT_OK
         res = run_queue(
             args.queue,
             local_cpu=args.local_cpu,
             dry=args.dry,
+            resume=args.resume,
+            out_root=args.out_root,
             state_dir=args.state_dir,
+            min_balance=args.min_balance,
+            capacity_retries=args.capacity_retries,
+            capacity_backoff_s=args.capacity_backoff_s,
             log=_log_for(args.level),
             trace=_trace_for(args.level),
         )
@@ -488,6 +524,8 @@ def queue_command(argv: list[str]) -> int:
             c["failed-Google"], c["refused-capacity"], res["all_stopped_confirmed"],
         )
     )
+    if res.get("halted_reason"):
+        _err("QUEUE_HALTED: %s" % res["halted_reason"])
     return int(res["exit_code"])
 
 

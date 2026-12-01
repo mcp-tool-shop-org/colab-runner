@@ -149,6 +149,11 @@ CODES: dict[str, Code] = {
         "choose an available card (CPU, T4, L4, G4, A100); this card is unavailable on the plan", _FIX),
     "CARD_MIX_REFUSED": Code(
         "keep one card type for the whole study: do not pool G4 and A100 or switch card mid-study", _FIX),
+    "FALLBACK_COMPARATIVE_REFUSED": Code(
+        "remove [[jobs.fallback]] from comparative jobs, or set comparative = false explicitly for non-comparative work",
+        _FIX),
+    "BALANCE_BELOW_FLOOR": Code(
+        "top up Colab compute units or lower min_balance / --min-balance before launching new windows", _FIX),
     "SHAPE_REQUIRED": Code("set compute.shape (or --shape) to 'standard' or 'high-mem' for a GPU card", _FIX),
     "SHAPE_INVALID": Code("set compute.shape (or --shape) to 'standard' or 'high-mem'", _FIX),
     "SHAPE_NOT_FOR_CPU": Code(
@@ -172,8 +177,8 @@ CODES: dict[str, Code] = {
         "check session connectivity and file size; colab upload into /content failed and the session was stopped",
         True),
     "CARD_MISMATCH": Code(
-        "Colab assigned a GPU that failed the requested card's name, VRAM, or compute-capability floor; the session "
-        "was stopped", True),
+        "Colab assigned an accelerator that failed the requested card's hardware verification (GPU name/VRAM/compute-cap or live TPU device); the session was stopped",
+        True),
     "STATUS_DIR_MISSING": Code(
         "pass --out-dir pointing to an existing run or launch output directory", _FIX),
 }
