@@ -282,10 +282,22 @@ def generate_candidates_gpu(
 
 
 def deterministic_local_cpu_candidates(slices: list[dict[str, Any]]) -> dict[str, list[str]]:
-    """Five realistic candidate shapes proving the verifier rejects noise and keeps real bugs."""
+    """Deterministic candidates for `--local-cpu` rehearsal (no GPU needed).
+
+    Against the bundled `sample_target/ledger.py`, runs five realistic candidates
+    proving the sandbox verifier discards 4/5 noise/cheese cases and keeps the
+    single genuine bug repro. Against any other enqueued repo, runs one benign
+    smoke candidate to exercise the full archive -> sandbox -> collect contract.
+    """
     if not slices:
         return {}
-    first_id = slices[0]["slice_id"]
+    first = slices[0]
+    first_id = first["slice_id"]
+    if Path(str(first.get("path") or "")).name != "ledger.py":
+        sym = (first.get("symbols") or ["smoke"])[0]
+        if first.get("language") == "python":
+            return {first_id: [f"import unittest\n# smoke reference: {sym}\nclass Smoke(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\nif __name__ == '__main__':\n    unittest.main()\n"]}
+        return {first_id: [f"import test from 'node:test';\nimport assert from 'node:assert/strict';\n// smoke reference: {sym}\ntest('ok', () => {{ assert.ok(true); }});\n"]}
     return {
         first_id: [
             # 1. Real verified repro: exposes remainder loss in split_evenly(100, 3)
@@ -423,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
     repros_dir = Path("repros")
     progress_dir.mkdir(parents=True, exist_ok=True)
     repros_dir.mkdir(parents=True, exist_ok=True)
+    (repros_dir / ".keep").write_text("", encoding="utf-8")
 
     if args.mode == "local-cpu":
         model_label = "deterministic-local-cpu-smoke"
