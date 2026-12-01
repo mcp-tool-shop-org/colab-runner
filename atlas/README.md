@@ -1,22 +1,22 @@
 # colab-runner: how it works
 
-Mapped at 2026-12-01 from commit f5423b1 by Atlas 1.26.0.
+Mapped at 2026-12-01 from commit cc69181 by Atlas 1.26.0.
 
 ## What this is
 
-4 parts, mostly Python (46 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
+4 parts, mostly Python (50 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-12-01 (35d1013)
+## What changed since 2026-12-01 (f0bc64a)
 
-- examples/l4_perturbation_hardening/colab-window.toml is now read by examples/l4_perturbation_hardening/README.md and examples/multi_pool_queue.toml.
-- examples/l4_perturbation_hardening/run_perturbation_eval.py is now read by examples/l4_perturbation_hardening/colab-window.toml.
-- examples/l4_perturbation_hardening/seed_items.jsonl is now read by examples/l4_perturbation_hardening/colab-window.toml.
-- And 4 more new writers and readers of places.
-- examples/l4_perturbation_hardening/README.md is new and belongs to no part, so atlas check fails on it against the previous map.
-- examples/l4_perturbation_hardening/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.
-- examples/l4_perturbation_hardening/run_perturbation_eval.py is new and belongs to no part, so atlas check fails on it against the previous map.
-- And 6 more new files that belong to no part.
-- 10 files added and 9 changed content, across 3 parts.
+- progress is now written by examples/repo_repro_audit/run_repro_audit.py.
+- repros is now written by examples/repo_repro_audit/run_repro_audit.py.
+- examples/repo_repro_audit/colab-window.toml is now read by examples/repo_repro_audit/README.md.
+- And 3 more new writers and readers of places.
+- examples/repo_repro_audit/README.md is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/repo_repro_audit/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.
+- examples/repo_repro_audit/run_repro_audit.py is new and belongs to no part, so atlas check fails on it against the previous map.
+- And 3 more new files that belong to no part.
+- 6 files added.
 
 ## What comes in
 
@@ -48,9 +48,9 @@ CI writes only to site/audit-report.json, which is not tracked.
 
 - **colab_runner/colab_cli.py** and **colab_runner/runner.py** changed together in 8 of 12 commits, inside the colab_runner part.
 - **colab_runner/colab_cli.py** and **tests/test_tokens.py** changed together in 5 of 8 commits, and the tests part imports the colab_runner part.
-- **colab_runner/launcher.py** and **tests/test_cards_and_manifest.py** changed together in 5 of 8 commits, and the tests part imports the colab_runner part.
 - **tests/test_cards_and_manifest.py** and **tests/test_launcher.py** changed together in 4 of 7 commits, inside the tests part.
-- **colab_runner/colab_cli.py** and **colab_runner/errors.py** changed together in 5 of 10 commits, inside the colab_runner part.
+- **colab_runner/launcher.py** and **colab_runner/manifest.py** changed together in 5 of 9 commits, inside the colab_runner part.
+- **colab_runner/launcher.py** and **colab_runner/queue.py** changed together in 5 of 9 commits, inside the colab_runner part.
 
 1 file changed together with its own test, as expected.
 
@@ -85,10 +85,10 @@ CI runs no code this map can follow; it only checks code, so there is no path of
 ## What this map cannot see
 
 - 6 writes and 16 reads use paths built at run time and are not named here.
-- 1 write goes to places this repository does not track, so it is not listed as generated.
+- 3 writes go to places this repository does not track, so they are not listed as generated.
 - 17 writes and 18 reads go to a path their caller passes, not to this repository.
 - 1 write goes to a temporary directory or a path its caller passes, not to this repository.
-- 38 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 35 more.
+- 44 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 41 more.
 - Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

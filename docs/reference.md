@@ -150,6 +150,11 @@ os.replace(tmp, out / "phase.txt")
   and a non-fatal `tpu-info` duty-cycle probe (runnable offline via `--local-cpu`).
 - `examples/l4_perturbation_hardening/` targets Colab `L4` (`shape = "standard"`, `max_rate = 2.5`) with paired
   GSM-NoOp and parametric perturbations scored via continuous log-prob margins (runnable offline via `--local-cpu`).
+- `examples/repo_repro_audit/` targets Colab `L4` (`shape = "standard"`, `max_rate = 2.5`) or `A100` (`40 GB`) for
+  test-verified open-weight bug-reproducer auditing: deterministically slices hotspot modules (honoring
+  `atlas/structure.json` untested files), runs a baseline test gate, generates candidate failing tests with an
+  Apache-2.0 coder model, and discards passing, mocking, unused-target, or broken-harness candidates inside an
+  isolated credential-scrubbed scratch tree so only verified failing repros return home (runnable offline via `--local-cpu`).
 - `examples/multi_pool_queue.toml` demonstrates a multi-pool queue combining `V6E1`, `L4`, and a non-comparative `G4`
   job with opt-in `A100` fallback, `min_balance`, and per-card capacity backoff.
 
