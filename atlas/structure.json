@@ -13,7 +13,7 @@
           "path": ".github/audit-allowlist.json"
         },
         {
-          "hash": "5445689929cb3624a5991aa43162c6565048434d991a9fa1a650c1648f2a7605",
+          "hash": "258bd850c21633f8961f07b1affa1a3722d590ff0283b3bf93c1302641ee0c85",
           "path": ".github/workflows/ci.yml"
         },
         {
@@ -1183,17 +1183,12 @@
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 106
+              "line": 108
             },
             {
               "in": "from_file",
               "kind": "except",
-              "line": 110
-            },
-            {
-              "in": "from_file",
-              "kind": "raise",
-              "line": 111
+              "line": 112
             },
             {
               "in": "from_file",
@@ -1208,132 +1203,153 @@
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 126
+              "line": 117
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 138
+              "line": 128
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 168
+              "line": 140
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 175
+              "line": 170
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 187
+              "line": 177
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 192
+              "line": 189
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 198
+              "line": 194
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 201
+              "line": 200
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 212
+              "line": 203
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 222
+              "line": 214
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 227
+              "line": 224
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 231
+              "line": 229
             },
             {
               "in": "from_file",
               "kind": "raise",
-              "line": 275
+              "line": 233
             },
             {
-              "in": "_parse_job_fallbacks",
+              "in": "from_file",
               "kind": "raise",
-              "line": 307
+              "line": 295
             },
             {
-              "in": "_parse_job_fallbacks",
+              "in": "_validate_target_cap_budget",
+              "kind": "except",
+              "line": 335
+            },
+            {
+              "in": "_validate_target_cap_budget",
               "kind": "raise",
-              "line": 311
+              "line": 337
             },
             {
-              "in": "_parse_job_fallbacks",
-              "kind": "raise",
-              "line": 321
-            },
-            {
-              "in": "_parse_job_fallbacks",
-              "kind": "raise",
-              "line": 325
-            },
-            {
-              "in": "_parse_job_fallbacks",
+              "in": "_validate_target_cap_budget",
               "kind": "raise",
               "line": 342
             },
             {
               "in": "_parse_job_fallbacks",
               "kind": "raise",
-              "line": 349
+              "line": 358
+            },
+            {
+              "in": "_parse_job_fallbacks",
+              "kind": "raise",
+              "line": 362
+            },
+            {
+              "in": "_parse_job_fallbacks",
+              "kind": "raise",
+              "line": 372
+            },
+            {
+              "in": "_parse_job_fallbacks",
+              "kind": "raise",
+              "line": 376
+            },
+            {
+              "in": "_parse_job_fallbacks",
+              "kind": "raise",
+              "line": 407
+            },
+            {
+              "in": "_parse_job_fallbacks",
+              "kind": "raise",
+              "line": 414
             },
             {
               "in": "run_queue",
               "kind": "except",
-              "line": 622
+              "line": 702
             },
             {
               "in": "run_queue",
               "kind": "raise",
-              "line": 624
+              "line": 704
             },
             {
               "in": "run_queue",
               "kind": "except",
-              "line": 634
+              "line": 714
             },
             {
               "in": "run_queue",
               "kind": "except",
-              "line": 640
+              "line": 720
             },
             {
               "in": "run_queue",
               "kind": "except",
-              "line": 703
+              "line": 783
             }
           ],
-          "hash": "6c1674c184113b213b4834faff56e48221cd4d91a9a884fe21b2ca80b92876fb",
+          "hash": "7d6ef0612c574f9a5a14c18877e002e9f032f3b82a36448f57b059f6cb282f93",
           "importOrder": [
             "colab_runner/cards.py",
             "colab_runner/colab_cli.py",
             "colab_runner/errors.py",
             "colab_runner/manifest.py",
             "colab_runner/runner.py",
-            "colab_runner/launcher.py"
+            "colab_runner/launcher.py",
+            "colab_runner/spend.py"
           ],
           "importsFiles": [
             "colab_runner/cards.py",
@@ -1341,7 +1357,8 @@
             "colab_runner/errors.py",
             "colab_runner/launcher.py",
             "colab_runner/manifest.py",
-            "colab_runner/runner.py"
+            "colab_runner/runner.py",
+            "colab_runner/spend.py"
           ],
           "path": "colab_runner/queue.py"
         },
@@ -1855,7 +1872,7 @@
           "path": ".polyglot-pins.json"
         },
         {
-          "hash": "b50d7ffd83e2ec20a835ee652c419ecb2eea55ac21342a3e6c878288aa79fead",
+          "hash": "620404ee8634bdd1d61900fd52785639f6232b07b510eb65564a71c271a6868d",
           "path": "CHANGELOG.md"
         },
         {
@@ -1951,7 +1968,11 @@
             "main"
           ],
           "hash": "ac6649a73baf6529900811ab3a3c154d5fc4f703e40ed560f7fa97f601ae9a94",
-          "path": "tests/fake_colab.py"
+          "path": "tests/fake_colab.py",
+          "selfRun": {
+            "in": "tests",
+            "run": "python fake_colab.py"
+          }
         },
         {
           "exports": [
@@ -1997,6 +2018,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_bounds.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2022,6 +2044,7 @@
             "colab_runner/runner.py"
           ],
           "path": "tests/test_cards_and_manifest.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2051,6 +2074,7 @@
             "tests/test_tokens.py"
           ],
           "path": "tests/test_continuous.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2083,6 +2107,7 @@
             "colab_runner/spend.py"
           ],
           "path": "tests/test_errors.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2097,6 +2122,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_exits.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2125,6 +2151,7 @@
             "tests/test_tokens.py"
           ],
           "path": "tests/test_followups.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2161,6 +2188,7 @@
             "colab_runner/vm/lib.py"
           ],
           "path": "tests/test_launcher.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2178,6 +2206,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_library.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2189,10 +2218,11 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_logs.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
-          "hash": "6830345b05134157a4ef9cf80c0100127f2a2e8704c25dcb102060b3cc87ad67",
+          "hash": "9c593158dbfeefd965f6b13fee7a77d71f2a0f62e7cf9b43ac3a6a453ae630a2",
           "importsFiles": [
             "colab_runner/__main__.py",
             "colab_runner/cards.py",
@@ -2205,6 +2235,7 @@
             "tests/test_launcher.py"
           ],
           "path": "tests/test_multi_pool_and_tpu.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2236,6 +2267,7 @@
             "tests/test_tokens.py"
           ],
           "path": "tests/test_post010.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2264,6 +2296,7 @@
             "tests/test_tokens.py"
           ],
           "path": "tests/test_pr4_fix1.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2281,6 +2314,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_resident.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2308,6 +2342,7 @@
             "tests/test_tokens.py"
           ],
           "path": "tests/test_runner.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2317,6 +2352,7 @@
             "colab_runner/__main__.py"
           ],
           "path": "tests/test_scaffold.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2351,6 +2387,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_tokens.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2359,6 +2396,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_torn_phase.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2375,6 +2413,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_vm_cells.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2394,6 +2433,7 @@
             "tests/fakes.py"
           ],
           "path": "tests/test_watcher.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
@@ -2411,22 +2451,25 @@
             "colab_runner/window_lib/launch_guards.py"
           ],
           "path": "tests/test_window_lib.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         },
         {
-          "hash": "b84295f180242b5cb09ee0f9c0abaef0280b4a08ba37c0d2e47fbab69e4560ec",
+          "hash": "2aa9822eda565e696435df5ef8586d24210c6095310e6a5a9a70a2f41c159ec4",
           "importOrder": [
             "colab_runner/__main__.py",
             "tests/test_tokens.py",
             "colab_runner/cards.py",
             "colab_runner/launcher.py",
-            "colab_runner/manifest.py"
+            "colab_runner/manifest.py",
+            "examples/repo_repro_audit/run_repro_audit.py"
           ],
           "importsFiles": [
             "colab_runner/__main__.py",
             "colab_runner/cards.py",
             "colab_runner/launcher.py",
             "colab_runner/manifest.py",
+            "examples/repo_repro_audit/run_repro_audit.py",
             "tests/test_tokens.py"
           ],
           "names": [
@@ -2434,6 +2477,7 @@
             "examples/repo_repro_audit/slice_repo.py"
           ],
           "path": "tests/test_worked_example.py",
+          "pytestStyle": true,
           "testFramework": "unittest"
         }
       ],
@@ -2931,9 +2975,9 @@
       "to": "colab_runner"
     }
   ],
-  "engine": "1.26.0",
+  "engine": "1.28.0",
   "generatedFrom": {
-    "commit": "cc691814f338c1a693aa1959e26d63383145ee67",
+    "commit": "c5b77b6dcdbe1885b5f8d7079bbe9e4e6e117871",
     "tracked": 110
   },
   "landings": [
@@ -3372,7 +3416,10 @@
       "writers": [
         {
           "by": "examples/repo_repro_audit/run_repro_audit.py",
-          "confidence": "ast"
+          "confidence": "ast",
+          "unless": [
+            "main"
+          ]
         }
       ]
     },
@@ -3383,7 +3430,10 @@
       "writers": [
         {
           "by": "examples/repo_repro_audit/run_repro_audit.py",
-          "confidence": "ast"
+          "confidence": "ast",
+          "unless": [
+            "main"
+          ]
         }
       ]
     },
@@ -3461,7 +3511,71 @@
       "writers": []
     }
   ],
+  "manifests": [
+    {
+      "name": "site",
+      "path": "site/package.json",
+      "private": true,
+      "role": "installed",
+      "roleFrom": "door CI, job ci, step Site build: npm ci in site",
+      "version": "0.0.1"
+    }
+  ],
   "overlaps": [],
+  "packageDependencies": [
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@astrojs/starlight",
+      "purl": "pkg:npm/%40astrojs/starlight",
+      "range": "^0.42.0",
+      "version": "0.42.11",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@mcptoolshop/site-theme",
+      "purl": "pkg:npm/%40mcptoolshop/site-theme",
+      "range": "^2.2.0",
+      "version": "2.2.0",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@tailwindcss/vite",
+      "purl": "pkg:npm/%40tailwindcss/vite",
+      "range": "^4.2.0",
+      "version": "4.3.5",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "astro",
+      "purl": "pkg:npm/astro",
+      "range": "^7.3.1",
+      "version": "7.4.12",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "tailwindcss",
+      "purl": "pkg:npm/tailwindcss",
+      "range": "^4.2.0",
+      "version": "4.3.5",
+      "versionFrom": "site/package-lock.json"
+    }
+  ],
+  "packageFacts": 1,
+  "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
   "testFiles": 26,
@@ -3470,7 +3584,7 @@
   ],
   "unassigned": [
     {
-      "hash": "c6faf5b3868e749cca1fdd02529daa4f63fe7207c674d8cb2c8b1ef2a47a730a",
+      "hash": "1aff398f5ea6fdf22916ca5118cb51ff0f3aaeed83d78afb371319865315ae1f",
       "path": "docs/reference.md"
     },
     {
@@ -3616,7 +3730,7 @@
       "path": "examples/quiet_setup_per_unit/run_units.py"
     },
     {
-      "hash": "0a47d190a1dd8c8e7d5067977245f9c1f541f83c950e0622d41fb35a6a62669c",
+      "hash": "c359d34ac24babe15948c249b639f176479a18a779326ae1f7573fbf0892a0ba",
       "path": "examples/repo_repro_audit/README.md"
     },
     {
@@ -3630,7 +3744,8 @@
         "classify_failure",
         "deterministic_local_cpu_candidates",
         "extract_code_block",
-        "generate_candidates_gpu",
+        "generate_slice_candidates_gpu",
+        "load_gpu_model",
         "load_or_build_slices",
         "main",
         "run_baseline_check",
@@ -3642,29 +3757,39 @@
         {
           "in": "_prepare_target_tree",
           "kind": "raise",
-          "line": 131
+          "line": 142
         },
         {
           "in": "run_baseline_check",
           "kind": "except",
-          "line": 150
+          "line": 161
         },
         {
           "in": "verify_candidate",
           "kind": "except",
-          "line": 202
+          "line": 213
         },
         {
           "in": "verify_candidate",
           "kind": "except",
-          "line": 206
+          "line": 217
+        },
+        {
+          "in": "load_gpu_model",
+          "kind": "except",
+          "line": 295
+        },
+        {
+          "in": "load_gpu_model",
+          "kind": "raise",
+          "line": 297
         },
         {
           "kind": "raise",
-          "line": 497
+          "line": 602
         }
       ],
-      "hash": "b92307ef3082393f5b4c6dafd1724ef4c70840a399d680f305e1933985c36175",
+      "hash": "819be2c76a0137b5587502d04a3696008bed8ad1b5f7ca53428bc1d611f31f88",
       "importsFiles": [
         "examples/repo_repro_audit/slice_repo.py"
       ],
@@ -3701,10 +3826,12 @@
         "examples/repo_repro_audit/sample_target/ledger.py"
       ],
       "path": "examples/repo_repro_audit/sample_target/test_baseline.py",
+      "pytestStyle": true,
       "testFramework": "unittest"
     },
     {
       "exports": [
+        "extract_signatures",
         "extract_symbols",
         "is_test_path",
         "main",
@@ -3722,16 +3849,26 @@
           "line": 97
         },
         {
+          "in": "extract_signatures",
+          "kind": "except",
+          "line": 163
+        },
+        {
+          "in": "_find_sibling_test_excerpt",
+          "kind": "except",
+          "line": 197
+        },
+        {
           "in": "slice_repository",
           "kind": "except",
-          "line": 165
+          "line": 249
         },
         {
           "kind": "raise",
-          "line": 241
+          "line": 329
         }
       ],
-      "hash": "391da25386f3ea005cc04689762e51c99e64a305c3375bb44d1cb70c19367fef",
+      "hash": "295a8b9e9692df9bad9c9522657e569bc4e1d14aff9657a83456bcb35b192e0e",
       "path": "examples/repo_repro_audit/slice_repo.py"
     },
     {
@@ -3811,6 +3948,58 @@
     },
     {
       "hash": "ccf07a3ca23dfc6c13f4cc7c572015998ac1de136033b6d7a40af93b28cdf121",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 2,
+          "names": [
+            {
+              "name": "defineConfig"
+            }
+          ],
+          "purl": "pkg:npm/astro",
+          "specifier": "astro/config",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 3,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40astrojs/starlight",
+          "specifier": "@astrojs/starlight",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 4,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40tailwindcss/vite",
+          "specifier": "@tailwindcss/vite",
+          "typeOnly": false
+        }
+      ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40astrojs/starlight"
+        },
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40tailwindcss/vite"
+        },
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/astro"
+        }
+      ],
       "path": "site/astro.config.mjs"
     },
     {
@@ -3832,6 +4021,38 @@
     {
       "constantOnly": true,
       "hash": "ee756dfba4122d2acc94a39b2555d9f200fff56a87a8c0b10f9cd01df26a8b62",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 2,
+          "names": [
+            {
+              "name": "docsLoader"
+            }
+          ],
+          "purl": "pkg:npm/%40astrojs/starlight",
+          "specifier": "@astrojs/starlight/loaders",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 3,
+          "names": [
+            {
+              "name": "docsSchema"
+            }
+          ],
+          "purl": "pkg:npm/%40astrojs/starlight",
+          "specifier": "@astrojs/starlight/schema",
+          "typeOnly": false
+        }
+      ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40astrojs/starlight"
+        }
+      ],
       "path": "site/src/content.config.ts"
     },
     {
@@ -3856,6 +4077,92 @@
     },
     {
       "hash": "4fb84a646c4d833c33f4058e1ed1775849e855c65e5adb7e45d2a633674bd603",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 3,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/BaseLayout.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 4,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/Hero.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 5,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/Section.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 6,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/FeatureGrid.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 7,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/DataTable.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 8,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/CodeCardGrid.astro",
+          "typeOnly": false
+        },
+        {
+          "form": "import",
+          "line": 9,
+          "names": [
+            {
+              "name": "default"
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme/components/ApiList.astro",
+          "typeOnly": false
+        }
+      ],
       "importOrder": [
         "site/src/styles/global.css",
         "site/src/site-config.ts"
@@ -3864,11 +4171,38 @@
         "site/src/site-config.ts",
         "site/src/styles/global.css"
       ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40mcptoolshop/site-theme"
+        }
+      ],
       "path": "site/src/pages/index.astro"
     },
     {
       "constantOnly": true,
       "hash": "19ea47506c854d655f7d136cdc277fb2e823e72e0931b5f1a2dd50013778fae4",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 1,
+          "names": [
+            {
+              "name": "SiteConfig",
+              "type": true
+            }
+          ],
+          "purl": "pkg:npm/%40mcptoolshop/site-theme",
+          "specifier": "@mcptoolshop/site-theme",
+          "typeOnly": true
+        }
+      ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40mcptoolshop/site-theme"
+        }
+      ],
       "path": "site/src/site-config.ts"
     },
     {

@@ -30,12 +30,12 @@
         ],
         "importsOnly": []
       },
-      "cohesion": 0.623053,
+      "cohesion": 0.569395,
       "cohesionDropped": false,
       "confidence": "low",
       "highWater": null,
       "name": "colab_runner",
-      "qualifyingSourceCommits": 21,
+      "qualifyingSourceCommits": 22,
       "rebaseline": null
     },
     {
@@ -69,7 +69,7 @@
       "confidence": "low",
       "highWater": null,
       "name": "tests",
-      "qualifyingSourceCommits": 20,
+      "qualifyingSourceCommits": 21,
       "rebaseline": null
     }
   ],
@@ -107,8 +107,8 @@
         "path": ".polyglot-pins.json"
       },
       {
-        "commits": 17,
-        "lines": 269,
+        "commits": 18,
+        "lines": 271,
         "path": "CHANGELOG.md"
       },
       {
@@ -173,7 +173,7 @@
       },
       {
         "commits": 18,
-        "lines": 368,
+        "lines": 382,
         "path": "atlas/README.md"
       },
       {
@@ -183,17 +183,17 @@
       },
       {
         "commits": 18,
-        "lines": 1150,
+        "lines": 1137,
         "path": "atlas/page.json"
       },
       {
         "commits": 18,
-        "lines": 3471,
+        "lines": 3503,
         "path": "atlas/statistics.json"
       },
       {
         "commits": 18,
-        "lines": 10364,
+        "lines": 10559,
         "path": "atlas/structure.json"
       },
       {
@@ -242,8 +242,8 @@
         "path": "colab_runner/publish.py"
       },
       {
-        "commits": 6,
-        "lines": 1480,
+        "commits": 7,
+        "lines": 1582,
         "path": "colab_runner/queue.py"
       },
       {
@@ -312,8 +312,8 @@
         "path": "colab_runner/window_lib/remote_runner.py"
       },
       {
-        "commits": 9,
-        "lines": 405,
+        "commits": 10,
+        "lines": 418,
         "path": "docs/reference.md"
       },
       {
@@ -392,8 +392,8 @@
         "path": "examples/quiet_setup_per_unit/run_units.py"
       },
       {
-        "commits": 1,
-        "lines": 20,
+        "commits": 2,
+        "lines": 26,
         "path": "examples/repo_repro_audit/README.md"
       },
       {
@@ -402,8 +402,8 @@
         "path": "examples/repo_repro_audit/colab-window.toml"
       },
       {
-        "commits": 1,
-        "lines": 497,
+        "commits": 2,
+        "lines": 624,
         "path": "examples/repo_repro_audit/run_repro_audit.py"
       },
       {
@@ -417,8 +417,8 @@
         "path": "examples/repo_repro_audit/sample_target/test_baseline.py"
       },
       {
-        "commits": 1,
-        "lines": 241,
+        "commits": 2,
+        "lines": 329,
         "path": "examples/repo_repro_audit/slice_repo.py"
       },
       {
@@ -597,8 +597,8 @@
         "path": "tests/test_logs.py"
       },
       {
-        "commits": 1,
-        "lines": 692,
+        "commits": 2,
+        "lines": 767,
         "path": "tests/test_multi_pool_and_tpu.py"
       },
       {
@@ -652,8 +652,8 @@
         "path": "tests/test_window_lib.py"
       },
       {
-        "commits": 6,
-        "lines": 452,
+        "commits": 7,
+        "lines": 494,
         "path": "tests/test_worked_example.py"
       },
       {
@@ -670,26 +670,27 @@
   },
   "confidence": {
     "level": "low",
-    "reason": "fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions"
+    "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-01T15:48:50.747Z",
+  "generatedAt": "2026-12-05T18:16:11.991Z",
   "generatedFrom": {
-    "commit": "cc691814f338c1a693aa1959e26d63383145ee67"
+    "commit": "c5b77b6dcdbe1885b5f8d7079bbe9e4e6e117871"
+  },
+  "packageImports": {
+    "filesWithLeftOutImports": 0,
+    "importSitesNotPackageNames": 0,
+    "importSitesPackageInternal": 0,
+    "importSitesResolvedInRepository": 0,
+    "namesLeftOut": {},
+    "namesLeftOutOmitted": 0
   },
   "pairs": [
     {
       "a": "CHANGELOG.md",
-      "b": "colab_runner/__init__.py",
-      "either": 14,
-      "shared": 7,
-      "strength": 0.5
-    },
-    {
-      "a": "CHANGELOG.md",
       "b": "pyproject.toml",
-      "either": 14,
+      "either": 15,
       "shared": 8,
-      "strength": 0.571429
+      "strength": 0.533333
     },
     {
       "a": "README.es.md",
@@ -944,13 +945,6 @@
       "strength": 0.5
     },
     {
-      "a": "colab_runner/__main__.py",
-      "b": "colab_runner/queue.py",
-      "either": 10,
-      "shared": 5,
-      "strength": 0.5
-    },
-    {
       "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
       "either": 12,
@@ -974,9 +968,9 @@
     {
       "a": "colab_runner/launcher.py",
       "b": "colab_runner/queue.py",
-      "either": 9,
+      "either": 10,
       "shared": 5,
-      "strength": 0.555556
+      "strength": 0.5
     },
     {
       "a": "colab_runner/launcher.py",
@@ -988,6 +982,20 @@
     {
       "a": "colab_runner/launcher.py",
       "b": "tests/test_launcher.py",
+      "either": 10,
+      "shared": 5,
+      "strength": 0.5
+    },
+    {
+      "a": "colab_runner/queue.py",
+      "b": "docs/reference.md",
+      "either": 10,
+      "shared": 5,
+      "strength": 0.5
+    },
+    {
+      "a": "docs/reference.md",
+      "b": "tests/test_worked_example.py",
       "either": 10,
       "shared": 5,
       "strength": 0.5
@@ -1009,17 +1017,17 @@
     "fallenShared": 3,
     "floor": "fallen",
     "floorHeld": false,
-    "floorTrigger": "both",
-    "headDate": "2026-12-01T10:47:42-05:00",
+    "floorTrigger": "revision-depth",
+    "headDate": "2026-12-01T12:48:35-05:00",
     "inScopeFiles": 115,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 29,
+    "qualifyingCommits": 30,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-06-04T15:47:42.000Z",
+    "since": "2026-06-04T17:48:35.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

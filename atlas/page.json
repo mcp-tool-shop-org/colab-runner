@@ -17,79 +17,26 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 6,
-      "changed": 0,
+      "added": 0,
+      "assigned": 0,
+      "changed": 9,
       "moved": 0,
-      "parts": 0,
-      "removed": 0
+      "parts": 4,
+      "removed": 0,
+      "unassigned": 0
     },
     "items": [
       {
-        "kind": "landing",
-        "sentence": "progress is now written by examples/repo_repro_audit/run_repro_audit.py.",
-        "subjects": [
-          "progress",
-          "examples/repo_repro_audit/run_repro_audit.py"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "repros is now written by examples/repo_repro_audit/run_repro_audit.py.",
-        "subjects": [
-          "repros",
-          "examples/repo_repro_audit/run_repro_audit.py"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "examples/repo_repro_audit/colab-window.toml is now read by examples/repo_repro_audit/README.md.",
-        "subjects": [
-          "examples/repo_repro_audit/colab-window.toml",
-          "examples/repo_repro_audit/README.md"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 3 more new writers and readers of places.",
-        "subjects": []
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/repo_repro_audit/README.md is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/repo_repro_audit/README.md"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/repo_repro_audit/colab-window.toml is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/repo_repro_audit/colab-window.toml"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "examples/repo_repro_audit/run_repro_audit.py is new and belongs to no part, so atlas check fails on it against the previous map.",
-        "subjects": [
-          "examples/repo_repro_audit/run_repro_audit.py"
-        ]
-      },
-      {
-        "kind": "unassigned",
-        "sentence": "And 3 more new files that belong to no part.",
-        "subjects": []
-      },
-      {
         "kind": "counts",
-        "sentence": "6 files added.",
+        "sentence": "Nothing structural changed since 2026-12-01; 9 files changed content.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "f0bc64ac1d90db907fc0ced818fea21743e2fae1",
-      "generatedAt": "2026-12-01T15:47:38.290Z"
+      "commit": "cc691814f338c1a693aa1959e26d63383145ee67",
+      "generatedAt": "2026-12-01T15:48:50.747Z"
     },
-    "unchanged": false
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -154,27 +101,27 @@
     },
     {
       "a": "colab_runner/launcher.py",
-      "b": "colab_runner/queue.py",
+      "b": "tests/test_cards_and_manifest.py",
       "either": 9,
       "partLabels": [
         "colab_runner",
-        "colab_runner"
+        "tests"
       ],
       "parts": [
         "colab_runner",
-        "colab_runner"
+        "tests"
       ],
-      "relation": "inside",
+      "relation": "b-imports-a",
       "shared": 5
     }
   ],
   "changesTogetherNote": [
     "1 file changed together with its own test, as expected.",
-    "Confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.",
-    "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
+    "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
+    "Window: 180 days; a pair counts from 3 shared commits, since 2 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "cc691814f338c1a693aa1959e26d63383145ee67",
+  "commit": "c5b77b6dcdbe1885b5f8d7079bbe9e4e6e117871",
   "defaultBranch": "main",
   "derived": "4 parts, mostly Python (50 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
@@ -285,16 +232,16 @@
   "duplicatesLead": null,
   "duplicatesNote": [],
   "edges": [],
-  "engine": "1.26.0",
+  "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-01T15:48:50.747Z",
+  "generatedAt": "2026-12-05T18:16:11.991Z",
   "limits": [
     "6 writes and 16 reads use paths built at run time and are not named here.",
     "3 writes go to places this repository does not track, so they are not listed as generated.",
     "17 writes and 18 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
     "44 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 41 more.",
-    "Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions."
+    "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
   "partLabels": {
