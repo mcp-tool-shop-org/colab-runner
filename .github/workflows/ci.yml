@@ -72,7 +72,7 @@ jobs:
 
       - name: Atlas check
         if: matrix.python-version == '3.12'
-        run: npx --yes @dogfood-lab/atlas@1.26.0 check
+        run: npx --yes @dogfood-lab/atlas@1.28.0 check
 
       # The landing page and handbook build here, so a broken page fails the PR rather than the Pages deploy after
       # merge (pages.yml runs only on main). The site's npm audit goes through scripts/check-audit-allowlist.mjs
