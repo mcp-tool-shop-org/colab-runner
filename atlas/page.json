@@ -17,9 +17,9 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 0,
+      "added": 12,
       "assigned": 0,
-      "changed": 9,
+      "changed": 10,
       "moved": 0,
       "parts": 4,
       "removed": 0,
@@ -27,22 +27,105 @@
     },
     "items": [
       {
+        "kind": "door",
+        "sentence": "CI's push trigger now also names `fuzz/**` and `requirements/**`.",
+        "subjects": [
+          ".github/workflows/ci.yml"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "CI now also runs scripts/ci_install_locked.sh.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "scripts/ci_install_locked.sh"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "CI now also checks fuzz/.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "fuzz/"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "And 1 more change to a door.",
+        "subjects": []
+      },
+      {
+        "kind": "landing",
+        "sentence": "colab_runner/ is now also read by CONTRIBUTING.md.",
+        "subjects": [
+          "colab_runner/",
+          "CONTRIBUTING.md"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "requirements/dev.txt is now read by scripts/ci_install_locked.sh.",
+        "subjects": [
+          "requirements/dev.txt",
+          "scripts/ci_install_locked.sh"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "requirements/pip-audit.txt is now read by .github/workflows/ci.yml.",
+        "subjects": [
+          "requirements/pip-audit.txt",
+          ".github/workflows/ci.yml"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "And 1 more new writer or reader of a place.",
+        "subjects": []
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "fuzz/__init__.py is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "fuzz/__init__.py"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "fuzz/fuzz_cards_and_manifest.py is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "fuzz/fuzz_cards_and_manifest.py"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "fuzz/fuzz_scrub.py is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "fuzz/fuzz_scrub.py"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "And 5 more new files that belong to no part.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-12-01; 9 files changed content.",
+        "sentence": "12 files added and 10 changed content, across 4 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "cc691814f338c1a693aa1959e26d63383145ee67",
-      "generatedAt": "2026-12-01T15:48:50.747Z"
+      "commit": "c5b77b6dcdbe1885b5f8d7079bbe9e4e6e117871",
+      "generatedAt": "2026-12-05T18:16:11.991Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
     {
       "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
-      "either": 12,
+      "either": 14,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -52,27 +135,12 @@
         "colab_runner"
       ],
       "relation": "inside",
-      "shared": 8
-    },
-    {
-      "a": "colab_runner/colab_cli.py",
-      "b": "tests/test_tokens.py",
-      "either": 8,
-      "partLabels": [
-        "colab_runner",
-        "tests"
-      ],
-      "parts": [
-        "colab_runner",
-        "tests"
-      ],
-      "relation": "b-imports-a",
-      "shared": 5
+      "shared": 10
     },
     {
       "a": "tests/test_cards_and_manifest.py",
       "b": "tests/test_launcher.py",
-      "either": 7,
+      "either": 8,
       "partLabels": [
         "tests",
         "tests"
@@ -80,29 +148,14 @@
       "parts": [
         "tests",
         "tests"
-      ],
-      "relation": "inside",
-      "shared": 4
-    },
-    {
-      "a": "colab_runner/launcher.py",
-      "b": "colab_runner/manifest.py",
-      "either": 9,
-      "partLabels": [
-        "colab_runner",
-        "colab_runner"
-      ],
-      "parts": [
-        "colab_runner",
-        "colab_runner"
       ],
       "relation": "inside",
       "shared": 5
     },
     {
-      "a": "colab_runner/launcher.py",
-      "b": "tests/test_cards_and_manifest.py",
-      "either": 9,
+      "a": "colab_runner/colab_cli.py",
+      "b": "tests/test_tokens.py",
+      "either": 10,
       "partLabels": [
         "colab_runner",
         "tests"
@@ -112,25 +165,56 @@
         "tests"
       ],
       "relation": "b-imports-a",
-      "shared": 5
+      "shared": 6
+    },
+    {
+      "a": "colab_runner/launcher.py",
+      "b": "colab_runner/manifest.py",
+      "either": 10,
+      "partLabels": [
+        "colab_runner",
+        "colab_runner"
+      ],
+      "parts": [
+        "colab_runner",
+        "colab_runner"
+      ],
+      "relation": "inside",
+      "shared": 6
+    },
+    {
+      "a": "colab_runner/launcher.py",
+      "b": "tests/test_cards_and_manifest.py",
+      "either": 10,
+      "partLabels": [
+        "colab_runner",
+        "tests"
+      ],
+      "parts": [
+        "colab_runner",
+        "tests"
+      ],
+      "relation": "b-imports-a",
+      "shared": 6
     }
   ],
   "changesTogetherNote": [
     "1 file changed together with its own test, as expected.",
     "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
-    "Window: 180 days; a pair counts from 3 shared commits, since 2 source files reach 10 revisions; the floor rises to 10 when 25 do."
+    "Window: 180 days; a pair counts from 3 shared commits, since 4 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "c5b77b6dcdbe1885b5f8d7079bbe9e4e6e117871",
+  "commit": "0f7280e8596eb8088321637110dab6231665f954",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (50 files), JavaScript (3), CSS (2), TypeScript (2), shell (2) and Astro (1). Work enters through 3 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (54 files), JavaScript (3), shell (3), CSS (2), TypeScript (2) and Astro (1). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
         "colab_runner/",
-        "examples/"
+        "examples/",
+        "fuzz/"
       ],
-      "checksCount": 2,
+      "checksCount": 3,
       "checksMore": 0,
       "file": ".github/workflows/ci.yml",
       "id": ".github/workflows/ci.yml",
@@ -151,26 +235,27 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 24
+          "files": 25
         }
       ],
       "runs": [
         "scripts/check-audit-allowlist.mjs",
         "scripts/check-audit-allowlist.test.mjs",
+        "scripts/ci_install_locked.sh",
         "verify.sh",
         "site/astro.config.mjs",
         "site/src/",
         "tests/"
       ],
-      "runsCount": 6,
-      "runsMore": 27,
+      "runsCount": 7,
+      "runsMore": 29,
       "sends": [
         "uploads coverage to Codecov"
       ],
       "stages": [],
       "triggers": [
         "on a pull request to main",
-        "on a push to main touching 10 paths",
+        "on a push to main touching 12 paths",
         "or by hand"
       ],
       "untracked": "site/audit-report.json, which is not tracked"
@@ -197,6 +282,29 @@
       "stages": [],
       "triggers": [
         "on a push to main touching 2 paths",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/scorecard.yml",
+      "id": ".github/workflows/scorecard.yml",
+      "landings": [],
+      "name": "OpenSSF Scorecard",
+      "pushes": false,
+      "reach": [],
+      "runs": [],
+      "runsCount": 0,
+      "runsMore": 0,
+      "sends": [
+        "uploads a SARIF report to code scanning"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a `branch_protection_rule` event",
+        "on a schedule (`37 14 * * 5`), Friday at 14:37 UTC",
         "or by hand"
       ]
     },
@@ -234,13 +342,14 @@
   "edges": [],
   "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-05T18:16:11.991Z",
+  "generatedAt": "2026-12-09T17:34:15.611Z",
   "limits": [
+    "1 import could not be resolved: `tests/test_fuzz_corpus.py` imports a path built at run time.",
     "6 writes and 16 reads use paths built at run time and are not named here.",
     "3 writes go to places this repository does not track, so they are not listed as generated.",
     "17 writes and 18 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
-    "44 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 41 more.",
+    "52 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 49 more.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -259,7 +368,7 @@
   "startNote": "CI runs no code this map can follow; it only checks code, so there is no path of files to read in order.",
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 26,
+  "testFiles": 27,
   "testedBy": {
     "colab_runner": 21
   },

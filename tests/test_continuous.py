@@ -380,7 +380,7 @@ class ContinuousWorkEngineTest(unittest.TestCase):
 
             # Pool ceiling -> refused-capacity via launch_window's _pool_check
             clk_p = FakeClock()
-            full_t4 = ["[t%d] e | Hardware: T4 | Shape: Standard | Variant: GPU" % i for i in range(3)]
+            full_t4 = ["[t%d] e | Hardware: T4 | Shape: Standard | Variant: GPU" % i for i in range(2)]
             sim_full = SimColab(clock=clk_p, sessions_rows=full_t4)
             q_full = run_queue(
                 _write_queue_spec(root, 'out_root = "qr_full"\nstate_dir = "qs_full"\nline = "lf"\n[[jobs]]\nid = "f1"\nspec = "t4.toml"\npurpose = "Pool ceiling test"\n'),

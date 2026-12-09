@@ -1,16 +1,16 @@
 """Platform card catalog, shape validation, study ledger, and VM GPU assertions.
 
-Measured Colab Ultimate plan pool facts (dated 2026-11):
+Measured Colab Ultimate plan pool facts (dated 2026-12-09):
 - Total active sessions across the account: 20.
 - Per-accelerator pool ceilings: 3 each for A100 40 GB (`Standard`), A100 80 GB (`High-RAM`), G4 (RTX PRO 6000 96 GB),
-  L4, and T4; 5 for CPU.
+  and L4; 2 for T4; 5 for CPU.
 - H100 is unavailable on the plan (refused up front with CARD_UNAVAILABLE).
 - Shape rules (from installed `google-colab-cli` `colab_cli/client.py:92-118`, `colab_cli/commands/session.py:52-171`):
   - CPU always opens with `--high-mem` and takes no `--shape`;
-  - L4 is Standard-only;
+  - L4 and G4 are Standard-only (`G4` paired with `google-colab-cli >= 0.8.1` fixing upstream `#345`);
   - V5E1/V6E1 are in `HIGH_MEM_ONLY_ACCELERATORS` where `--high-mem` is ignored by the CLI (`resolve_assign_shape`
     returns `None`) and `colab sessions` displays `Shape: Standard`; `colab new` opens them via `--tpu v5e1|v6e1`;
-  - G4, T4, and A100 require an explicit `standard` or `high-mem` shape (there is no silent default).
+  - T4 and A100 require an explicit `standard` or `high-mem` shape (there is no silent default).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Any, Mapping, Optional
 from colab_runner.errors import Refused
 from colab_runner.runner import write_json_atomic
 
-PLATFORM_FACTS_UPDATED = "2026-11-26"
+PLATFORM_FACTS_UPDATED = "2026-12-09"
 TOTAL_SESSION_CEILING = 20
 CARD_CHECK_FAIL_RC = 42
 
@@ -68,7 +68,7 @@ CARDS: dict[str, CardSpec] = {
         cli_flag="--gpu",
         card_class="gpu",
         available=True,
-        pool_ceiling=3,
+        pool_ceiling=2,
         shapes=("standard", "high-mem"),
         default_rate=None,
         min_rate=1.07,
@@ -97,7 +97,7 @@ CARDS: dict[str, CardSpec] = {
         card_class="gpu",
         available=True,
         pool_ceiling=3,
-        shapes=("standard", "high-mem"),
+        shapes=("standard",),
         default_rate=None,
         min_rate=10.05,
         min_vram_mib=90000,
