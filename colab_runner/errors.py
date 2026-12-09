@@ -159,7 +159,7 @@ CODES: dict[str, Code] = {
     "SHAPE_NOT_FOR_CPU": Code(
         "omit compute.shape (and --shape) for a CPU card; CPU always opens with --high-mem", _FIX),
     "SHAPE_HIGH_MEM_UNAVAILABLE": Code(
-        "use shape='standard' for L4; Colab offers L4 only in Standard shape", _FIX),
+        "use shape='standard' for this accelerator; Colab offers it only in Standard shape", _FIX),
     "SHAPE_STANDARD_UNAVAILABLE": Code(
         "use shape='high-mem' for this accelerator; Colab offers it only in High-RAM shape", _FIX),
     # session open, rate attribution, upload, card check and status

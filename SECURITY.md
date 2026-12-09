@@ -4,12 +4,15 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | Yes       |
-| < 0.1   | No (never released) |
+| 0.3.x   | Yes (current) |
+| < 0.3   | No (upgrade to latest 0.3.x) |
 
 ## Reporting a vulnerability
 
-Email: **64996768+mcp-tool-shop@users.noreply.github.com**
+Report a vulnerability privately through GitHub's security advisory form:
+
+- **GitHub Security Advisory:** https://github.com/mcp-tool-shop-org/colab-runner/security/advisories/new
+- **Email:** **64996768+mcp-tool-shop@users.noreply.github.com**
 
 Include:
 - a description of the vulnerability;
@@ -26,6 +29,7 @@ Please do not open a public issue for a vulnerability, and never paste a real Co
 | Acknowledge the report | 48 hours |
 | Assess severity | 7 days |
 | Release a fix | 30 days |
+| Coordinated disclosure | 90 days |
 
 ## Scope
 

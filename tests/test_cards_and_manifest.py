@@ -17,6 +17,7 @@ from unittest import mock
 from colab_runner.cards import (
     CARDS,
     CARD_CHECK_FAIL_RC,
+    PLATFORM_FACTS_UPDATED,
     StudyLedger,
     _load_json_dict,
     pool_key_for_card,
@@ -76,6 +77,9 @@ def _make_writable(path: Path) -> None:
 
 class CardCatalogTest(unittest.TestCase):
     def test_known_cards_shapes_pools_tpu_and_unavailable_card(self):
+        self.assertEqual(PLATFORM_FACTS_UPDATED, "2026-12-09")
+        self.assertEqual(CARDS["T4"].pool_ceiling, 2)
+        self.assertEqual(CARDS["G4"].shapes, ("standard",))
         self.assertEqual(CARDS["G4"].min_vram_mib, 90000)
         self.assertEqual(CARDS["G4"].min_rate, 10.05)
         self.assertEqual(shape_row_label("standard"), "Standard")
@@ -83,6 +87,9 @@ class CardCatalogTest(unittest.TestCase):
 
         spec, shape = validate_card_and_shape("cpu", None)
         self.assertEqual((spec.name, spec.cli_flag, shape), ("CPU", "--cpu", None))
+
+        g4_spec, g4_shape = validate_card_and_shape("G4", "standard")
+        self.assertEqual((g4_spec.name, g4_spec.cli_flag, g4_shape), ("G4", "--gpu", "standard"))
 
         spec, shape = validate_card_and_shape("a100-80gb", "high-mem")
         self.assertEqual((spec.name, spec.cli_gpu, shape), ("A100_80GB", "A100", "high-mem"))
@@ -102,6 +109,7 @@ class CardCatalogTest(unittest.TestCase):
             ("CPU", "standard", "SHAPE_NOT_FOR_CPU"),
             ("G4", None, "SHAPE_REQUIRED"),
             ("G4", "ultra", "SHAPE_INVALID"),
+            ("G4", "high-mem", "SHAPE_HIGH_MEM_UNAVAILABLE"),
             ("L4", "high-mem", "SHAPE_HIGH_MEM_UNAVAILABLE"),
             ("A100_80GB", "standard", "SHAPE_STANDARD_UNAVAILABLE"),
             ("V5E1", "high-mem", "SHAPE_HIGH_MEM_UNAVAILABLE"),

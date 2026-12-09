@@ -203,7 +203,7 @@ class MultiPoolQueueResilienceTest(unittest.TestCase):
                 encoding="utf-8",
             )
             clk2 = FakeClock()
-            full_t4 = [f"[t{i}] ep{i} | Hardware: T4 | Shape: Standard | Variant: GPU" for i in range(3)]
+            full_t4 = [f"[t{i}] ep{i} | Hardware: T4 | Shape: Standard | Variant: GPU" for i in range(2)]
             sim2 = MultiPoolSimColab(
                 clock=clk2,
                 sessions_rows=full_t4,

@@ -223,7 +223,7 @@ again.
 | `SHAPE_REQUIRED` | no | set compute.shape (or --shape) to 'standard' or 'high-mem' for a GPU card |
 | `SHAPE_INVALID` | no | set compute.shape (or --shape) to 'standard' or 'high-mem' |
 | `SHAPE_NOT_FOR_CPU` | no | omit compute.shape (and --shape) for a CPU card; CPU always opens with --high-mem |
-| `SHAPE_HIGH_MEM_UNAVAILABLE` | no | use shape='standard' for L4; Colab offers L4 only in Standard shape |
+| `SHAPE_HIGH_MEM_UNAVAILABLE` | no | use shape='standard' for this accelerator; Colab offers it only in Standard shape |
 | `SHAPE_STANDARD_UNAVAILABLE` | no | use shape='high-mem' for this accelerator; Colab offers it only in High-RAM shape |
 | `OPEN_LOCK_TIMEOUT` | yes | another window held the open lock past the timeout; wait for concurrent opens to finish and retry |
 | `SESSION_ALREADY_OPEN` | no | pass a fresh --session name, or stop the existing session first |
