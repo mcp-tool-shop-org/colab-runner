@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/mcp-tool-shop-org/colab-runner/actions/workflows/ci.yml"><img src="https://github.com/mcp-tool-shop-org/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/mcp-tool-shop-org/colab-runner"><img src="https://api.scorecard.dev/projects/github.com/mcp-tool-shop-org/colab-runner/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17883"><img src="https://www.bestpractices.dev/projects/17883/badge" alt="OpenSSF Best Practices"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <a href="https://mcp-tool-shop-org.github.io/colab-runner/"><img src="https://img.shields.io/badge/Landing_Page-live-blue" alt="Landing Page"></a>
 </p>
@@ -40,7 +41,7 @@ stops the session and writes down what it cost.
 colab-runner is not on PyPI. Install it from a release tag:
 
 ```bash
-pip install "git+https://github.com/mcp-tool-shop-org/colab-runner@v0.3.0"
+pip install "git+https://github.com/mcp-tool-shop-org/colab-runner@v0.3.1"
 ```
 
 You need Linux or WSL, Python 3.11 or later, and Google's `colab` command line, signed in to the account that pays. colab-runner
