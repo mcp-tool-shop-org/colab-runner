@@ -1,8 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.1] - 2026-12-09
 
-- **Fallback `cap`/`wall_s` overrides, upfront `cleanup_reserve` queue validation, and `repo_repro_audit` v2 signal hardening (`colab_runner/queue.py`, `examples/repo_repro_audit/`).** `[[jobs.fallback]]` now supports optional per-target `cap` and `wall_s` overrides, and `QueueSpec.from_file` / `queue validate` validates `SpendGuard` `cleanup_reserve` across both primary and fallback targets up front (`CAP_TOO_SMALL_FOR_CLEANUP`). Hardened `examples/repo_repro_audit/` from live L4 pilot telemetry: added Python AST public API signatures, 1-line docstrings, and matching sibling test excerpts to `slice_repo.py`; upgraded default model to `Qwen/Qwen2.5-Coder-14B-Instruct` (automatic NF4 4-bit on `L4` 24 GiB, `bf16` on `A100` 40 GiB); and filtered harness-originating `AttributeError`/`TypeError` hallucinations while preserving real target exceptions.
+- **OpenSSF Best Practices Passing badge (`#17883`).** Added the OpenSSF Best Practices Passing badge to `README.md`.
+- **Report 005 platform catalog updates & Wave 29 OpenSSF hardening (`#42`, `#43`).** Updated `colab_runner/cards.py` (`T4` `pool_ceiling=2`, `G4` `shapes=("standard",)` with `PLATFORM_FACTS_UPDATED = "2026-12-09"` and updated `SHAPE_HIGH_MEM_UNAVAILABLE` hint); added `.github/workflows/scorecard.yml`, Dependabot, `CONTRIBUTING.md`, locked `requirements/dev.txt` and `requirements/pip-audit.txt` (`scripts/ci_install_locked.sh`), pinned GitHub Actions SHAs, and Atheris fuzz harnesses (`fuzz/fuzz_cards_and_manifest.py`, `fuzz/fuzz_scrub.py`, `tests/test_fuzz_corpus.py`).
+- **Open-weight repo repro audit template, fallback overrides & Atlas 1.28.0 (`#39`, `#40`, `#41`).** Added `examples/repo_repro_audit/` (`Qwen/Qwen2.5-Coder-14B-Instruct` default, Python AST signatures, sibling test excerpts, and harness error filtering), per-target `cap`/`wall_s` overrides on `[[jobs.fallback]]` with upfront `SpendGuard` `cleanup_reserve` validation (`CAP_TOO_SMALL_FOR_CLEANUP`), and regenerated `atlas/` under `@dogfood-lab/atlas@1.28.0`.
 
 ## [0.3.0] - 2026-12-01
 
