@@ -40,7 +40,7 @@ stops the session and writes down what it cost.
 colab-runner is not on PyPI. Install it from a release tag:
 
 ```bash
-pip install "git+https://github.com/mcp-tool-shop-org/colab-runner@v0.3.1"
+pip install "git+https://github.com/mcp-tool-shop-org/colab-runner@v0.4.0"
 ```
 
 You need Linux or WSL, Python 3.11 or later, and Google's `colab` command line, signed in to the account that pays. colab-runner
