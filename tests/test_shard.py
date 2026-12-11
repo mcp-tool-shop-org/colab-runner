@@ -167,6 +167,102 @@ class ShardTest(unittest.TestCase):
                 merge_shard_outputs(plan_out, "results.jsonl")
             self.assertEqual(ctx.exception.code, "SHARD_MERGE_INCOMPLETE")
 
+    def test_cli_plan_merge_json_arrays_partial_and_validation_edges(self):
+        from colab_runner.cards import resolve_card
+        from colab_runner.shard import recommended_dtype_for_card
+
+        self.assertEqual(recommended_dtype_for_card(resolve_card("CPU")), "fp32")
+        self.assertEqual(recommended_dtype_for_card(resolve_card("V6E1")), "bf16")
+        self.assertEqual(recommended_dtype_for_card(resolve_card("T4")), "fp16")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+
+            # JSON list input + CLI `shard plan`
+            json_in = root / "items.json"
+            json_in.write_text(json.dumps([{"id": "a"}, {"id": "b"}, {"id": "c"}]), encoding="utf-8")
+            plan_dir = Path(td) / "cli_plan"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main([
+                    "shard", "plan", "--spec", str(spec), "--out-dir", str(plan_dir),
+                    "--shards", "2", "--card", "T4", "--input", str(json_in),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn("SHARD_PLAN_OK card=T4 shape=standard dtype=fp16 shards=2 workers=2", buf.getvalue())
+
+            # CLI validation refusals
+            for bad_argv, expected_code in [
+                (["shard", "merge", "--out-dir", str(plan_dir)], "SHARD_OUTPUT_INVALID"),
+                (["shard", "plan", "--out-dir", str(plan_dir)], "SPEC_NOT_FOUND"),
+                (["shard", "plan", "--spec", str(spec), "--out-dir", str(plan_dir), "--shards", "1001"], "SHARD_COUNT_INVALID"),
+                (["shard", "run", "--spec", str(spec), "--out-dir", str(plan_dir), "--cap", "2.0"], "MAX_RATE_REQUIRED"),
+            ]:
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = main(bad_argv)
+                self.assertEqual(rc, 1)
+                self.assertIn(expected_code, err.getvalue())
+
+            # Invalid input files & invalid relative output paths
+            missing_in = root / "does_not_exist.jsonl"
+            with self.assertRaises(Refused) as c1:
+                plan_shards(spec, plan_dir, shards=2, input_path=missing_in)
+            self.assertEqual(c1.exception.code, "SHARD_INPUT_INVALID")
+
+            empty_in = root / "empty.jsonl"
+            empty_in.write_text("\n\n", encoding="utf-8")
+            with self.assertRaises(Refused) as c2:
+                plan_shards(spec, plan_dir, shards=2, input_path=empty_in)
+            self.assertEqual(c2.exception.code, "SHARD_INPUT_INVALID")
+
+            bad_json = root / "bad.json"
+            bad_json.write_text("{not-json", encoding="utf-8")
+            with self.assertRaises(Refused) as c3:
+                plan_shards(spec, plan_dir, shards=2, input_path=bad_json)
+            self.assertEqual(c3.exception.code, "SHARD_INPUT_INVALID")
+
+            empty_list = root / "empty_list.json"
+            empty_list.write_text("[]", encoding="utf-8")
+            with self.assertRaises(Refused) as c4:
+                plan_shards(spec, plan_dir, shards=2, input_path=empty_list)
+            self.assertEqual(c4.exception.code, "SHARD_INPUT_INVALID")
+
+            with self.assertRaises(Refused) as c5:
+                merge_shard_outputs(plan_dir, "../escape.jsonl")
+            self.assertEqual(c5.exception.code, "SHARD_OUTPUT_INVALID")
+
+            with self.assertRaises(Refused) as c6:
+                merge_shard_outputs(Path(td) / "no_plan", "out.jsonl")
+            self.assertEqual(c6.exception.code, "STATUS_DIR_MISSING")
+
+            # Merge JSON array outputs across partial shards via CLI `--allow-partial`
+            s0 = plan_dir / "shards" / "shard_00"
+            (s0 / "collected").mkdir(parents=True, exist_ok=True)
+            (s0 / "outcome.json").write_text(
+                json.dumps({"status": "done", "session_stopped_confirmed": True}), encoding="utf-8",
+            )
+            (s0 / "collected" / "arr.json").write_text(json.dumps([{"k": 1}, {"k": 2}]), encoding="utf-8")
+
+            m_buf = io.StringIO()
+            dest = Path(td) / "merged_arr.json"
+            with contextlib.redirect_stdout(m_buf):
+                rc = main([
+                    "shard", "merge", "--out-dir", str(plan_dir),
+                    "--output", "arr.json", "--dest", str(dest), "--allow-partial",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn("SHARD_MERGED", m_buf.getvalue())
+            self.assertEqual(json.loads(dest.read_text(encoding="utf-8")), [{"k": 1}, {"k": 2}])
+
+            # Malformed JSON output inside shard raises SHARD_INPUT_INVALID
+            (s0 / "collected" / "bad.json").write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(Refused) as c7:
+                merge_shard_outputs(plan_dir, "bad.json", allow_partial=True)
+            self.assertEqual(c7.exception.code, "SHARD_INPUT_INVALID")
+
 
 if __name__ == "__main__":
     unittest.main()

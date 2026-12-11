@@ -32,7 +32,7 @@ def recommended_dtype_for_card(card_spec: CardSpec) -> str:
     """Return the safe default tensor dtype for `card_spec` (`fp16` on T4 sm_75, `bf16` on sm_80+/TPU, `fp32` on CPU)."""
     if card_spec.card_class == "cpu":
         return "fp32"
-    if card_spec.card_class == "tpu":
+    if card_spec.cli_flag == "--tpu":
         return "bf16"
     major, _minor = card_spec.min_compute_cap
     return "bf16" if major >= 8 else "fp16"
