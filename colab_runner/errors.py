@@ -181,6 +181,17 @@ CODES: dict[str, Code] = {
         True),
     "STATUS_DIR_MISSING": Code(
         "pass --out-dir pointing to an existing run or launch output directory", _FIX),
+    # horizontal multi-VM sharding (`colab_runner shard`)
+    "SHARD_COUNT_INVALID": Code(
+        "pass --shards as a whole number of 1 or more (and <= 1000)", _FIX),
+    "SHARD_WORKERS_INVALID": Code(
+        "pass --workers as a whole number of 1 or more", _FIX),
+    "SHARD_INPUT_INVALID": Code(
+        "pass --input pointing to an existing readable .jsonl or .json list file with at least one item", _FIX),
+    "SHARD_OUTPUT_INVALID": Code(
+        "pass --merge-output / --output as a safe relative file path without '..' or leading slash", _FIX),
+    "SHARD_MERGE_INCOMPLETE": Code(
+        "wait for or resume unfinished shards before merging, or pass --allow-partial explicitly", _FIX),
 }
 
 _UNKNOWN = Code("see the README, \"Using it from a lane\"", False)

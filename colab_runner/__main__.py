@@ -35,6 +35,7 @@ from colab_runner.launcher import (
 from colab_runner.manifest import WindowSpec
 from colab_runner.queue import QueueSpec, run_queue
 from colab_runner.runner import RunInterrupted, Runner
+from colab_runner.shard import merge_shard_outputs, plan_shards, run_shards
 from colab_runner.spend import SpendGuard
 
 EXIT_OK, EXIT_USER, EXIT_RUNTIME, EXIT_PARTIAL = 0, 1, 2, 3
@@ -45,6 +46,7 @@ USAGE = (
     "       python -m colab_runner launch --spec SPEC --out-dir D [--dry | --local-cpu] [options] "
     "[--quiet | --verbose | --debug]\n"
     "       python -m colab_runner queue (validate | run) --queue SPEC [--dry | --local-cpu] [options]\n"
+    "       python -m colab_runner shard (plan | run | merge) --out-dir D [options]\n"
     "       python -m colab_runner status --out-dir D [--json] [--quiet | --verbose | --debug]\n"
     "       python -m colab_runner run --session S --out-dir D (--script P | --hold-s N) --wall-s N --max-rate R "
     "--cap C --cleanup-bound-s N [options] [--quiet | --verbose | --debug]\n"
@@ -529,6 +531,129 @@ def queue_command(argv: list[str]) -> int:
     return int(res["exit_code"])
 
 
+def shard_command(argv: list[str]) -> int:
+    """Plan, run, or merge horizontally sharded Colab windows (`shard plan | run | merge`)."""
+    p = ScrubbingParser(
+        prog="colab_runner shard",
+        description="Plan, run in parallel across 2x T4 (or multi-worker pools), or merge sharded Colab jobs.",
+    )
+    p.add_argument("action", choices=("plan", "run", "merge"))
+    p.add_argument("--out-dir", required=True, help="shard workspace root directory")
+    p.add_argument("--spec", help="window spec (.toml or .json); required for plan/run")
+    p.add_argument("--shards", type=int, default=2, help="number of shards (default: 2)")
+    p.add_argument("--workers", type=int, help="concurrent VMs (clamped to card pool ceiling; default: 2 on T4)")
+    p.add_argument("--card", default="T4", help="Colab card tier (default: T4)")
+    p.add_argument("--shape", help="VM memory shape (standard | high-mem)")
+    p.add_argument("--cap", type=float, help="total CU cap across all shards (required for live GPU runs)")
+    p.add_argument("--max-rate", type=float, help="per-window max CU/hr rate (required for live GPU runs)")
+    p.add_argument("--wall-s", type=float, help="per-shard wall-clock limit in seconds")
+    p.add_argument("--input", help="optional input .jsonl/.json file for exact item-count distribution")
+    p.add_argument("--env", action="append", default=[], help="extra NAME=VALUE or NAME env vars")
+    p.add_argument("--resume", action="store_true", help="skip shards already confirmed done")
+    p.add_argument("--min-balance", type=float, help="pre-open account balance floor in CU")
+    p.add_argument("--allow-sealed", action="store_true", help="confirm live run with sealed inputs")
+    p.add_argument("--state-dir", help="shared open-lock & ledger directory")
+    p.add_argument("--merge-output", help="relative collected file to auto-merge after all shards finish")
+    p.add_argument("--output", help="relative collected file path for `shard merge`")
+    p.add_argument("--dest", help="destination path for `shard merge`")
+    p.add_argument("--allow-partial", action="store_true", help="allow `shard merge` when some shards are incomplete")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dry", action="store_true", help="validate shard plan and budgets with zero Colab calls")
+    mode.add_argument("--local-cpu", action="store_true", help="run all shards locally on CPU with zero Colab calls")
+    _add_levels(p)
+    args = p.parse_args(argv)
+
+    try:
+        if args.action == "merge":
+            rel = args.output or args.merge_output
+            if not rel:
+                raise Refused("SHARD_OUTPUT_INVALID", "shard merge requires --output REL_PATH")
+            info = merge_shard_outputs(
+                args.out_dir, rel, dest_path=args.dest, allow_partial=args.allow_partial,
+            )
+            _out(
+                "SHARD_MERGED dest=%s shards=%d records=%d missing=%d"
+                % (info["dest"], len(info["included_shards"]), info["record_count"], len(info["missing_shards"]))
+            )
+            return EXIT_OK
+
+        if not args.spec:
+            raise Refused("SPEC_NOT_FOUND", "shard %s requires --spec PATH" % args.action)
+
+        if args.action == "plan":
+            plan = plan_shards(
+                args.spec,
+                args.out_dir,
+                shards=args.shards,
+                workers=args.workers,
+                card=args.card,
+                shape=args.shape,
+                cap=args.cap,
+                max_rate=args.max_rate,
+                wall_s=args.wall_s,
+                input_path=args.input,
+            )
+            _out(
+                "SHARD_PLAN_OK card=%s shape=%s dtype=%s shards=%d workers=%d cap_per_shard=%.4f"
+                % (
+                    plan["card"], plan["shape"], plan["recommended_dtype"],
+                    plan["shards_total"], plan["workers"], plan["cap_per_shard"],
+                )
+            )
+            return EXIT_OK
+
+        # shard run: enforce explicit --cap and --max-rate on live non-CPU runs
+        if not args.dry and not args.local_cpu:
+            card_spec = resolve_card(args.card)
+            if card_spec.card_class != "cpu":
+                if args.cap is None:
+                    raise Refused(
+                        "CAP_REQUIRED",
+                        "live %s shard run requires explicit --cap C on the command line" % card_spec.name,
+                    )
+                if args.max_rate is None:
+                    raise Refused(
+                        "MAX_RATE_REQUIRED",
+                        "live %s shard run requires explicit --max-rate R on the command line" % card_spec.name,
+                    )
+
+        res = run_shards(
+            args.spec,
+            args.out_dir,
+            shards=args.shards,
+            workers=args.workers,
+            card=args.card,
+            shape=args.shape,
+            cap=args.cap,
+            max_rate=args.max_rate,
+            wall_s=args.wall_s,
+            input_path=args.input,
+            extra_env=args.env,
+            dry=args.dry,
+            local_cpu=args.local_cpu,
+            resume=args.resume,
+            min_balance=args.min_balance,
+            allow_sealed=args.allow_sealed,
+            merge_output=args.merge_output,
+            state_dir=args.state_dir,
+            log=_log_for(args.level),
+            trace=_trace_for(args.level),
+        )
+    except Refused as exc:
+        return _refused(exc)
+    except Exception as exc:
+        return _error("SHARD_ERROR", exc, args.level)
+
+    _out(
+        "SHARD_END card=%s shards=%d workers=%d done=%d failed=%d resumed=%d spend_ccu=%.6f stopped=%s"
+        % (
+            res["card"], res["shards_total"], res["workers"], res["done"], res["failed"],
+            res["resumed_count"], float(res["spend_ccu_total"]), res["all_stopped_confirmed"],
+        )
+    )
+    return int(res["exit_code"])
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args in ([], ["--help"], ["-h"]):
@@ -541,6 +666,8 @@ def main(argv: list[str] | None = None) -> int:
         return launch_command(args[1:])
     if args[0] == "queue":
         return queue_command(args[1:])
+    if args[0] == "shard":
+        return shard_command(args[1:])
     if args[0] == "status":
         return status_command(args[1:])
     if args[0] == "run":
