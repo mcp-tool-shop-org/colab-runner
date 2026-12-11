@@ -29,8 +29,7 @@ stops the session and writes down what it cost.
 - **The session is always stopped.** Every way a run can end tries to stop the session. If your machine dies
   mid-run, `stop --out-dir` closes it later.
 - **Tokens stay out of the results.** Logs and downloaded files are scrubbed of access tokens before they land.
-- **Multi-pool unattended queues.** `queue run` runs GPU (`T4`, `L4`, `G4`, `A100`) and TPU (`V5E1`, `V6E1`) jobs with
-  per-card capacity backoff, `--resume`, a pre-open `--min-balance` floor, and opt-in non-comparative fallback routing.
+- **Multi-pool unattended queues & horizontal `2× T4` sharding.** `queue run` runs GPU (`T4`, `L4`, `G4`, `A100`) and TPU (`V5E1`, `V6E1`) jobs with per-card capacity backoff, `--resume`, a pre-open `--min-balance` floor, and opt-in non-comparative fallback routing; `shard (plan | run | merge)` fans batch workloads across up to the card's pool ceiling (`2× T4` default, injecting `COLAB_SHARD_INDEX`, `COLAB_SHARD_TOTAL`, and `COLAB_SHARD_DTYPE=fp16|bf16`) with `--dry`, `--local-cpu`, `--resume`, and deterministic output merging.
 - **A record of every run.** `outcome.json` and `vm_card.json` in the output folder record host/accelerator telemetry,
   how the run ended, and what it cost.
 - **Publishing is yours.** colab-runner never uploads anything. To share outputs, use Hugging Face's `hf upload`
@@ -90,6 +89,8 @@ python -m colab_runner launch --spec colab-window.toml --out-dir runs/try --dry
 python -m colab_runner launch --spec colab-window.toml --out-dir runs/cpu --local-cpu
 python -m colab_runner launch --spec colab-window.toml --out-dir runs/w1 --cap 5 --max-rate 2.5
 python -m colab_runner status --out-dir runs/w1
+# Or shard a batch across 2x T4 VMs (injects COLAB_SHARD_INDEX, COLAB_SHARD_TOTAL, COLAB_SHARD_DTYPE=fp16):
+python -m colab_runner shard run --spec colab-window.toml --out-dir runs/s1 --shards 2 --card T4 --cap 4 --max-rate 1.5 --merge-output results.jsonl
 ```
 
 The outputs land in `runs/w1/collected/`, with `outcome.json` beside them. A live launch needs `--cap` and

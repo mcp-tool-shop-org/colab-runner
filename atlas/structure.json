@@ -40,10 +40,10 @@
       "unresolvedSites": 0
     },
     {
-      "dynamicReads": 16,
+      "dynamicReads": 17,
       "dynamicSpawns": 0,
       "dynamicSpawnsInTests": 0,
-      "dynamicWrites": 6,
+      "dynamicWrites": 7,
       "entryPoints": [
         "colab_runner/__init__.py"
       ],
@@ -51,7 +51,7 @@
       "files": [
         {
           "constantOnly": true,
-          "hash": "58ca063c3b320e9aa989511a3252e337a5e7618c7f44115111d156b11fc136b4",
+          "hash": "b8ee7c2dc8626b9a8f8085674ab240dd612dd27b3c0f1bed59c64ab2efe34f86",
           "path": "colab_runner/__init__.py"
         },
         {
@@ -64,6 +64,7 @@
             "refuse_unbounded",
             "run_command",
             "run_exit_code",
+            "shard_command",
             "status_command",
             "stop_command"
           ],
@@ -71,37 +72,32 @@
             {
               "in": "kit_env",
               "kind": "raise",
-              "line": 148
+              "line": 150
             },
             {
               "in": "kit_env",
               "kind": "raise",
-              "line": 151
+              "line": 153
             },
             {
               "in": "load_lane_fields",
               "kind": "except",
-              "line": 165
+              "line": 167
             },
             {
               "in": "load_lane_fields",
               "kind": "raise",
-              "line": 166
+              "line": 168
             },
             {
               "in": "load_lane_fields",
               "kind": "except",
-              "line": 170
+              "line": 172
             },
             {
               "in": "load_lane_fields",
               "kind": "raise",
-              "line": 171
-            },
-            {
-              "in": "run_command",
-              "kind": "raise",
-              "line": 234
+              "line": 173
             },
             {
               "in": "run_command",
@@ -110,8 +106,8 @@
             },
             {
               "in": "run_command",
-              "kind": "except",
-              "line": 253
+              "kind": "raise",
+              "line": 238
             },
             {
               "in": "run_command",
@@ -119,9 +115,9 @@
               "line": 255
             },
             {
-              "in": "launch_command",
-              "kind": "raise",
-              "line": 316
+              "in": "run_command",
+              "kind": "except",
+              "line": 257
             },
             {
               "in": "launch_command",
@@ -130,8 +126,8 @@
             },
             {
               "in": "launch_command",
-              "kind": "except",
-              "line": 349
+              "kind": "raise",
+              "line": 320
             },
             {
               "in": "launch_command",
@@ -141,27 +137,22 @@
             {
               "in": "launch_command",
               "kind": "except",
-              "line": 360
+              "line": 353
             },
             {
               "in": "launch_command",
               "kind": "except",
-              "line": 367
+              "line": 362
+            },
+            {
+              "in": "launch_command",
+              "kind": "except",
+              "line": 369
             },
             {
               "in": "status_command",
               "kind": "except",
-              "line": 404
-            },
-            {
-              "in": "stop_command",
-              "kind": "raise",
-              "line": 434
-            },
-            {
-              "in": "stop_command",
-              "kind": "except",
-              "line": 435
+              "line": 406
             },
             {
               "in": "stop_command",
@@ -171,12 +162,17 @@
             {
               "in": "stop_command",
               "kind": "except",
-              "line": 439
+              "line": 437
+            },
+            {
+              "in": "stop_command",
+              "kind": "raise",
+              "line": 438
             },
             {
               "in": "stop_command",
               "kind": "except",
-              "line": 447
+              "line": 441
             },
             {
               "in": "stop_command",
@@ -184,9 +180,9 @@
               "line": 449
             },
             {
-              "in": "queue_command",
+              "in": "stop_command",
               "kind": "except",
-              "line": 515
+              "line": 451
             },
             {
               "in": "queue_command",
@@ -194,11 +190,46 @@
               "line": 517
             },
             {
+              "in": "queue_command",
+              "kind": "except",
+              "line": 519
+            },
+            {
+              "in": "shard_command",
               "kind": "raise",
-              "line": 555
+              "line": 570
+            },
+            {
+              "in": "shard_command",
+              "kind": "raise",
+              "line": 581
+            },
+            {
+              "in": "shard_command",
+              "kind": "raise",
+              "line": 610
+            },
+            {
+              "in": "shard_command",
+              "kind": "raise",
+              "line": 615
+            },
+            {
+              "in": "shard_command",
+              "kind": "except",
+              "line": 642
+            },
+            {
+              "in": "shard_command",
+              "kind": "except",
+              "line": 644
+            },
+            {
+              "kind": "raise",
+              "line": 682
             }
           ],
-          "hash": "39b561ea1367297c04dc5817259a11b407428b3398d79c5cbfc5393e6fd4dd80",
+          "hash": "5b3cfe351cb049846e7af746a241c8982465a914a8335f7a50b3c5a9e0fe089c",
           "importsFiles": [
             "colab_runner/__init__.py",
             "colab_runner/cards.py",
@@ -208,6 +239,7 @@
             "colab_runner/manifest.py",
             "colab_runner/queue.py",
             "colab_runner/runner.py",
+            "colab_runner/shard.py",
             "colab_runner/spend.py"
           ],
           "path": "colab_runner/__main__.py"
@@ -485,7 +517,7 @@
             "error_record",
             "lookup"
           ],
-          "hash": "cc227bf90f660ac359a5b761c0e06e3b75c93f8a6225d5211564ec50220df289",
+          "hash": "147b32f921c41f1aa2f602c9c874c3dce1b3d2a411a200afb873550ea8729395",
           "path": "colab_runner/errors.py"
         },
         {
@@ -1601,6 +1633,106 @@
         },
         {
           "exports": [
+            "merge_shard_outputs",
+            "plan_shards",
+            "recommended_dtype_for_card",
+            "run_shards"
+          ],
+          "failurePaths": [
+            {
+              "in": "_validate_rel_output",
+              "kind": "raise",
+              "line": 45
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "raise",
+              "line": 51
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "except",
+              "line": 54
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "raise",
+              "line": 55
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "except",
+              "line": 60
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "raise",
+              "line": 61
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "raise",
+              "line": 63
+            },
+            {
+              "in": "_count_input_items",
+              "kind": "raise",
+              "line": 68
+            },
+            {
+              "in": "plan_shards",
+              "kind": "raise",
+              "line": 88
+            },
+            {
+              "in": "merge_shard_outputs",
+              "kind": "raise",
+              "line": 181
+            },
+            {
+              "in": "merge_shard_outputs",
+              "kind": "except",
+              "line": 202
+            },
+            {
+              "in": "merge_shard_outputs",
+              "kind": "except",
+              "line": 214
+            },
+            {
+              "in": "merge_shard_outputs",
+              "kind": "raise",
+              "line": 215
+            },
+            {
+              "in": "merge_shard_outputs",
+              "kind": "raise",
+              "line": 230
+            },
+            {
+              "in": "_shard_already_done",
+              "kind": "except",
+              "line": 258
+            },
+            {
+              "in": "_run_one",
+              "kind": "except",
+              "line": 375
+            }
+          ],
+          "hash": "ed398638dcfacfdc023ce70fc7dec833b13be870f237acb957d6bdbcedc1374b",
+          "importsFiles": [
+            "colab_runner/cards.py",
+            "colab_runner/colab_cli.py",
+            "colab_runner/errors.py",
+            "colab_runner/launcher.py",
+            "colab_runner/manifest.py",
+            "colab_runner/runner.py"
+          ],
+          "path": "colab_runner/shard.py"
+        },
+        {
+          "exports": [
             "neighbour_warning"
           ],
           "failurePaths": [
@@ -1835,7 +1967,7 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 18,
+          "reads": 21,
           "where": [
             "caller"
           ],
@@ -1850,13 +1982,13 @@
           "writes": 1
         }
       ],
-      "outsideReads": 18,
+      "outsideReads": 21,
       "outsideWrites": 18,
       "role": "code",
       "testRunners": [
         "unittest"
       ],
-      "testedBy": 21,
+      "testedBy": 22,
       "unresolvedSites": 0
     },
     {
@@ -1880,7 +2012,7 @@
           "path": ".polyglot-pins.json"
         },
         {
-          "hash": "620404ee8634bdd1d61900fd52785639f6232b07b510eb65564a71c271a6868d",
+          "hash": "48b7ed42de17e8024ea456ddb2768455ff7e92aaa1e477c36012507470d1325c",
           "path": "CHANGELOG.md"
         },
         {
@@ -1912,7 +2044,7 @@
           "path": "README.ja.md"
         },
         {
-          "hash": "2d0e5c9dc5d821b6bf11142c0e74cc81bea88ab59c757dcca75630e768847307",
+          "hash": "4cde81451eb5e23fcfb58aed8a36a1e0609e8258eb3f690c87ce62bd6c3da6c5",
           "path": "README.md"
         },
         {
@@ -1940,7 +2072,7 @@
           "path": "codecov.yml"
         },
         {
-          "hash": "b66e20cb904e49d7fd8e92469bfd23e9af6209702f42409cdcf000713635cc23",
+          "hash": "346cf73f798245cfbd6aa9ec0364326b74cd89445ca6844b4457ba8e901e3886",
           "path": "pyproject.toml"
         },
         {
@@ -2374,6 +2506,17 @@
           "testFramework": "unittest"
         },
         {
+          "hash": "230d1d1e1d7a31271f012bde49cbb4abcb570896f8d04e45f29f93047c18b8d2",
+          "importsFiles": [
+            "colab_runner/__main__.py",
+            "colab_runner/errors.py",
+            "colab_runner/shard.py"
+          ],
+          "path": "tests/test_shard.py",
+          "pytestStyle": true,
+          "testFramework": "unittest"
+        },
+        {
           "exports": [
             "extra_leak_lines",
             "extra_secret_parts",
@@ -2648,7 +2791,7 @@
         {
           "boundary": "colab_runner",
           "depth": 0,
-          "files": 18
+          "files": 19
         },
         {
           "boundary": "root",
@@ -2658,7 +2801,7 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 25
+          "files": 26
         }
       ],
       "readers": [],
@@ -2758,7 +2901,7 @@
         },
         {
           "coverage": true,
-          "files": 25,
+          "files": 26,
           "job": "ci",
           "runner": "unittest",
           "step": "Coverage (floor 90)"
@@ -3088,10 +3231,10 @@
       "to": "colab_runner"
     }
   ],
-  "engine": "1.28.0",
+  "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "0f7280e8596eb8088321637110dab6231665f954",
-    "tracked": 122
+    "commit": "20a36903e36700695a56b88be219bf34132de931",
+    "tracked": 124
   },
   "landings": [
     {
@@ -3728,7 +3871,7 @@
   "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 27,
+  "testFiles": 28,
   "testsNotRun": [
     "examples/repo_repro_audit/sample_target/test_baseline.py"
   ],
