@@ -252,6 +252,7 @@ class Runner:
         log: Callable[[str], None] = lambda s: None,
         trace: Callable[[str], None] = lambda s: None,
         job_env: Mapping[str, str] | None = None,
+        stop_event: Optional[threading.Event] = None,
     ):
         require_number("POLL_INVALID", "poll_s", poll_s)
         for name, value in (
@@ -278,6 +279,7 @@ class Runner:
         self._pre_opened = bool(pre_opened)
         self._end_t0: Optional[float] = None
         self.clock, self.sleep = clock, sleep
+        self._stop_event = stop_event
         self.log = lambda s: log(scrub(s))  # nothing reaches the log unscrubbed
         self.trace = lambda s: trace(scrub(s))  # one line per poll (the CLI's --verbose), scrubbed the same way
         self._resident = None
@@ -397,7 +399,10 @@ class Runner:
         left, _ = self._budget(until)
         s = min(delay, max(left, 0.0))
         if s > 0:
-            self.sleep(s)
+            if self._stop_event is not None and self.sleep is time.sleep:
+                self._stop_event.wait(s)
+            else:
+                self.sleep(s)
 
     # -- start ----------------------------------------------------------------------------------------------------
     def start(self, env: Mapping[str, str]) -> tuple[bool, str]:
@@ -813,6 +818,8 @@ class Runner:
         run_log = self.out_dir / ("%s.run.out" % self.job)
         fold = getattr(guard, "fold_usage", None)
         while True:
+            if self._stop_event is not None and self._stop_event.is_set():
+                return self._end_as("interrupted", "stop requested")
             if self._resident is not None:
                 self._resident.poll()  # reaps it, or kills it at its deadline
             if _guard_call(lg.evaluate_wall_guard, elapsed_s=self.clock() - self._t0, wall_s=wall_s, grace_s=0.0)["tripped"]:

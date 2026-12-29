@@ -415,6 +415,103 @@ class ContinuousWorkEngineTest(unittest.TestCase):
                 q_err = run_queue(q_err_spec, local_cpu=True)
             self.assertEqual((q_err["jobs"][0]["status"], q_err["jobs"][0]["outcome_bucket"]), ("error", "failed-ours"))
 
+    def test_queue_interruption_halts_immediately_and_during_cooldown(self):
+        import signal
+        import threading
+
+        from colab_runner.runner import RunInterrupted
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spec = _write_spec(root, card="T4", shape="standard", max_rate=1.5, cap=4.0)
+            q_two = _write_queue_spec(
+                root,
+                'out_root = "qr_int"\nstate_dir = "qs_int"\nline = "lint"\n'
+                '[[jobs]]\nid = "j1"\nspec = "%s"\npurpose = "First job"\n'
+                '[[jobs]]\nid = "j2"\nspec = "%s"\npurpose = "Must never launch"\n' % (spec.name, spec.name),
+            )
+
+            # 1. RunInterrupted exception is NOT swallowed as a generic error; job 2 never launches
+            calls = []
+
+            def _raise_int(*a, **kw):
+                calls.append(Path(a[1]).name)
+                raise RunInterrupted(signal.SIGTERM)
+
+            with mock.patch.object(launcher_mod, "launch_window", side_effect=_raise_int):
+                res_exc = run_queue(q_two, local_cpu=True)
+            self.assertEqual(calls, ["j1"])
+            self.assertIn("INTERRUPTED", res_exc["halted_reason"] or "")
+            self.assertEqual(res_exc["jobs"][0]["state"], "interrupted")
+            self.assertEqual(res_exc["jobs"][0]["status"], "interrupted")
+            self.assertEqual(res_exc["jobs"][1]["state"], "queued")
+            self.assertEqual(res_exc["exit_code"], 2)
+
+            # 2. Interrupted window outcome halts queue immediately; job 2 never launches
+            q_two_out = _write_queue_spec(
+                root,
+                'out_root = "qr_int_out"\nstate_dir = "qs_int_out"\nline = "lint"\n'
+                '[[jobs]]\nid = "j1"\nspec = "%s"\npurpose = "First job"\n'
+                '[[jobs]]\nid = "j2"\nspec = "%s"\npurpose = "Must never launch"\n' % (spec.name, spec.name),
+            )
+            calls2 = []
+
+            def _ret_int(*a, **kw):
+                calls2.append(Path(a[1]).name)
+                return {
+                    "status": "interrupted",
+                    "opened": True,
+                    "spend_ccu": 0.05,
+                    "session_stopped_confirmed": True,
+                }
+
+            with mock.patch.object(launcher_mod, "launch_window", side_effect=_ret_int):
+                res_out = run_queue(q_two_out, local_cpu=True)
+            self.assertEqual(calls2, ["j1"])
+            self.assertIn("INTERRUPTED", res_out["halted_reason"] or "")
+            self.assertEqual(res_out["jobs"][0]["state"], "interrupted")
+            self.assertEqual(res_out["jobs"][0]["spend_ccu"], 0.05)
+            self.assertEqual(res_out["jobs"][1]["state"], "queued")
+            self.assertTrue(res_out["all_stopped_confirmed"])
+
+            # 3. Signal during pool cooldown halts cleanly with complete queue_state.json
+            q_cd = _write_queue_spec(
+                root,
+                'out_root = "qr_cd"\nstate_dir = "qs_cd"\nline = "lcd"\n'
+                'capacity_retries = 1\ncapacity_backoff_s = 5.0\n'
+                '[[jobs]]\nid = "j1"\nspec = "%s"\npurpose = "Capacity retry job"\n'
+                '[[jobs]]\nid = "j2"\nspec = "%s"\npurpose = "Second job"\n' % (spec.name, spec.name),
+            )
+            stop_ev = threading.Event()
+            clk = FakeClock()
+            calls3 = []
+
+            def _cap_refuse(*a, **kw):
+                calls3.append(Path(a[1]).name)
+                return {
+                    "status": "refused",
+                    "opened": False,
+                    "spend_ccu": 0.0,
+                    "session_stopped_confirmed": True,
+                    "refusal": {"code": "POOL_CEILING_REACHED", "message": "capacity full"},
+                }
+
+            def _sleep_and_interrupt(dt):
+                clk.sleep(dt)
+                stop_ev.set()
+
+            with mock.patch.object(launcher_mod, "launch_window", side_effect=_cap_refuse):
+                res_cd = run_queue(
+                    q_cd, local_cpu=True, clock=clk.now, sleep=_sleep_and_interrupt, stop_event=stop_ev,
+                )
+            self.assertEqual(calls3, ["j1"])
+            self.assertIn("INTERRUPTED during pool cooldown", res_cd["halted_reason"] or "")
+            self.assertIsNotNone(res_cd["finished_at"])
+            self.assertIn("counts", res_cd)
+            self.assertEqual(res_cd["exit_code"], 2)
+            persisted = json.loads((root / "qr_cd" / "queue_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(persisted["halted_reason"], res_cd["halted_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
