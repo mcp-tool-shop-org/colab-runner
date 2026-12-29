@@ -17,9 +17,9 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 2,
+      "added": 3,
       "assigned": 0,
-      "changed": 6,
+      "changed": 12,
       "moved": 0,
       "parts": 3,
       "removed": 0,
@@ -27,16 +27,59 @@
     },
     "items": [
       {
+        "kind": "landing",
+        "sentence": "site/ is now read by tests/test_site_a11y.py.",
+        "subjects": [
+          "site/",
+          "tests/test_site_a11y.py"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "site/astro.config.mjs is now read by tests/test_site_a11y.py.",
+        "subjects": [
+          "site/astro.config.mjs",
+          "tests/test_site_a11y.py"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "site/package.json is now read by tests/test_site_a11y.py.",
+        "subjects": [
+          "site/package.json",
+          "tests/test_site_a11y.py"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "And 5 more new writers and readers of places.",
+        "subjects": []
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "site/src/components/MarkdownContent.astro is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "site/src/components/MarkdownContent.astro"
+        ]
+      },
+      {
+        "kind": "unassigned",
+        "sentence": "site/src/components/Search.astro is new and belongs to no part, so atlas check fails on it against the previous map.",
+        "subjects": [
+          "site/src/components/Search.astro"
+        ]
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-12-09; 2 files added and 6 changed content.",
+        "sentence": "3 files added and 12 changed content, across 3 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "0f7280e8596eb8088321637110dab6231665f954",
-      "generatedAt": "2026-12-09T17:34:15.611Z"
+      "commit": "20a36903e36700695a56b88be219bf34132de931",
+      "generatedAt": "2026-12-11T12:40:02.094Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
     {
@@ -118,12 +161,12 @@
   "changesTogetherNote": [
     "1 file changed together with its own test, as expected.",
     "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
-    "Window: 180 days; a pair counts from 3 shared commits, since 5 source files reach 10 revisions; the floor rises to 10 when 25 do."
+    "Window: 180 days; a pair counts from 3 shared commits, since 6 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "20a36903e36700695a56b88be219bf34132de931",
+  "commit": "55883ac0e3f5b6cf1aea76aa03d37ec30e690602",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (56 files), JavaScript (3), shell (3), CSS (2), TypeScript (2) and Astro (1). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (57 files), Astro (3), JavaScript (3), shell (3), CSS (2) and TypeScript (2). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
@@ -152,7 +195,7 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 26
+          "files": 27
         }
       ],
       "runs": [
@@ -165,7 +208,7 @@
         "tests/"
       ],
       "runsCount": 7,
-      "runsMore": 30,
+      "runsMore": 31,
       "sends": [
         "uploads coverage to Codecov"
       ],
@@ -257,16 +300,16 @@
   "duplicatesLead": null,
   "duplicatesNote": [],
   "edges": [],
-  "engine": "1.29.0",
+  "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-11T12:40:02.094Z",
+  "generatedAt": "2026-12-29T20:04:58.154Z",
   "limits": [
     "1 import could not be resolved: `tests/test_fuzz_corpus.py` imports a path built at run time.",
     "7 writes and 17 reads use paths built at run time and are not named here.",
     "3 writes go to places this repository does not track, so they are not listed as generated.",
     "17 writes and 21 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
-    "52 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 49 more.",
+    "54 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 51 more.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -285,7 +328,7 @@
   "startNote": "CI runs no code this map can follow; it only checks code, so there is no path of files to read in order.",
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 28,
+  "testFiles": 29,
   "testedBy": {
     "colab_runner": 22
   },
