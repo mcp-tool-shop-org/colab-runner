@@ -349,10 +349,13 @@ class PartialDownloadTest(unittest.TestCase):
 
         from colab_runner import colab_cli
 
-        self.local.write_text(self.partial)
-        with mock.patch.object(Path, "write_text", side_effect=PermissionError):
-            colab_cli.scrub_local(self.local)
-        self.assertFalse(self.local.exists())
+        for target in ("colab_runner.colab_cli.os.replace", "colab_runner.colab_cli.tempfile.mkstemp"):
+            with self.subTest(target=target):
+                self.local.write_text(self.partial)
+                with mock.patch(target, side_effect=PermissionError):
+                    colab_cli.scrub_local(self.local)
+                self.assertFalse(self.local.exists())
+                self.assertEqual(list(self.local.parent.glob(".cr-scrub-*")), [])
 
     def test_the_runner_scrubs_a_partial_download_from_any_colab(self):
         partial = self.partial

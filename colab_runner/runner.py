@@ -494,8 +494,16 @@ class Runner:
         target = Path(local)
         target.parent.mkdir(parents=True, exist_ok=True)
         with self._bind_quarantine():
+            is_colab = isinstance(self.colab, Colab)
+            prev_skip = self.colab._skip_download_scrub if is_colab else False
+            if is_colab:
+                self.colab._skip_download_scrub = True
             try:
-                return self._clean(self.colab.download(self.session, remote, str(target), eff_timeout))
+                try:
+                    return self._clean(self.colab.download(self.session, remote, str(target), eff_timeout))
+                finally:
+                    if is_colab:
+                        self.colab._skip_download_scrub = prev_skip
             except BinaryDownloadRefused as exc:
                 for entry in exc.quarantined:
                     self._record_quarantine(entry)

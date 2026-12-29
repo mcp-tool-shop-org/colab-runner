@@ -1,18 +1,18 @@
 # colab-runner: how it works
 
-Mapped at 2026-12-11 from commit 20a3690 by Atlas 1.29.0.
+Mapped at 2026-12-29 from commit 55883ac by Atlas 1.28.0.
 
 ## What this is
 
-4 parts, mostly Python (56 files), JavaScript (3), shell (3), CSS (2), TypeScript (2) and Astro (1). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
+4 parts, mostly Python (57 files), JavaScript (3), shell (3), CSS (2), TypeScript (2) and Astro (1). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-12-09 (0f7280e)
+## What changed since 2026-12-11 (20a3690)
 
-Nothing structural changed since 2026-12-09; 2 files added and 6 changed content.
+Nothing structural changed since 2026-12-11; 1 file added and 10 changed content.
 
 ## What comes in
 
-1. **CI.** On a pull request to main; on a push to main touching 12 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, scripts/ci_install_locked.sh and 30 more; checks colab_runner/, examples/ and fuzz/.
+1. **CI.** On a pull request to main; on a push to main touching 12 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, scripts/ci_install_locked.sh and 31 more; checks colab_runner/, examples/ and fuzz/.
 2. **Deploy site to GitHub Pages.** On a push to main touching 2 paths; or by hand. Runs site/astro.config.mjs and site/src/.
 3. **OpenSSF Scorecard.** On a `branch_protection_rule` event; on a schedule (`37 14 * * 5`), Friday at 14:37 UTC; or by hand. Runs no file this map can see.
 4. **colab_runner** (the package's entry, not published from here). Loads colab_runner/__init__.py.
@@ -51,7 +51,7 @@ CI writes only to site/audit-report.json, which is not tracked.
 
 Confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
-Window: 180 days; a pair counts from 3 shared commits, since 5 source files reach 10 revisions; the floor rises to 10 when 25 do.
+Window: 180 days; a pair counts from 3 shared commits, since 6 source files reach 10 revisions; the floor rises to 10 when 25 do.
 
 ## What no test touches
 
@@ -71,7 +71,7 @@ Nothing in this repository writes to a tracked place this map can see.
 
 ## Hand-authored
 
-People write .github/ and the repository root; 7 writes with paths built at run time may land here.
+People write .github/ and the repository root; 6 writes with paths built at run time may land here.
 
 ## Where to start
 
@@ -80,9 +80,9 @@ CI runs no code this map can follow; it only checks code, so there is no path of
 ## What this map cannot see
 
 - 1 import could not be resolved: `tests/test_fuzz_corpus.py` imports a path built at run time.
-- 7 writes and 17 reads use paths built at run time and are not named here.
+- 6 writes and 16 reads use paths built at run time and are not named here.
 - 3 writes go to places this repository does not track, so they are not listed as generated.
-- 17 writes and 21 reads go to a path their caller passes, not to this repository.
+- 18 writes and 22 reads go to a path their caller passes, not to this repository.
 - 1 write goes to a temporary directory or a path its caller passes, not to this repository.
 - 52 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 49 more.
 - Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.
