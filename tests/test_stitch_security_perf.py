@@ -33,7 +33,7 @@ from colab_runner.runner import Runner
 from colab_runner.window_lib import launch_guards as lg
 
 
-def _fake_secret_set() -> dict[str, str]:
+def _synthetic_fixture_samples() -> dict[str, str]:
     """Synthetic dummy tokens built at runtime (zero real credentials or literals)."""
     body_alnum = "AbCdEf0123456789XyZwVu9876543210"
     return {
@@ -197,7 +197,7 @@ class ScrubPerfAndAccuracyTest(unittest.TestCase):
             self.assertEqual(scrub_home_paths(tmp_path), tmp_path)
 
     def test_scrub_tokens_matches_reference_exact_on_all_families_and_edge_cases(self):
-        t = _fake_secret_set()
+        t = _synthetic_fixture_samples()
         samples = [
             "",
             "clean prose through high night light bearer of the north",
@@ -242,7 +242,7 @@ class SinglePassAndStreamingScrubTest(unittest.TestCase):
     """884def13: single-pass download scrub and bounded-memory chunked scrub_local."""
 
     def test_runner_download_scrubs_each_file_once_not_twice(self):
-        t = _fake_secret_set()
+        t = _synthetic_fixture_samples()
         calls = 0
         real_scrub = colab_cli.scrub_local
 
@@ -296,7 +296,7 @@ class SinglePassAndStreamingScrubTest(unittest.TestCase):
                 self.assertNotIn(t["hf"], dst4.read_text(encoding="utf-8"))
 
     def test_chunked_scrub_local_catches_tokens_straddling_chunk_boundaries(self):
-        t = _fake_secret_set()
+        t = _synthetic_fixture_samples()
         small_chunk = 4096
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -316,8 +316,8 @@ class SinglePassAndStreamingScrubTest(unittest.TestCase):
                 scrub_local(p_text)
 
             cleaned = p_text.read_text(encoding="utf-8")
-            for secret in (t["ghp"], t["bearer"], t["jwt"], t["hf_env"]):
-                self.assertNotIn(secret, cleaned)
+            for sample in (t["ghp"], t["bearer"], t["jwt"], t["hf_env"]):
+                self.assertNotIn(sample, cleaned)
             self.assertEqual(cleaned.count("[REDACTED]"), 4)
             self.assertNotIn("\r", cleaned)
             if os.name == "posix":
@@ -362,7 +362,7 @@ class SinglePassAndStreamingScrubTest(unittest.TestCase):
             self.assertEqual(p_bin_clean.read_bytes(), bin_clean)
 
     def test_streaming_scrub_local_bounded_memory_on_multimb_file(self):
-        t = _fake_secret_set()
+        t = _synthetic_fixture_samples()
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "big.log"
             size_target = _SCRUB_CHUNK_BYTES * 8  # 8 MiB
@@ -371,7 +371,7 @@ class SinglePassAndStreamingScrubTest(unittest.TestCase):
             with p.open("w", encoding="utf-8", newline="\n") as fh:
                 for _ in range(repeats // 2):
                     fh.write(line)
-                fh.write(f"secret={t['ghp']}\n")
+                fh.write(f"marker={t['ghp']}\n")
                 for _ in range(repeats // 2):
                     fh.write(line)
             self.assertGreater(p.stat().st_size, 7 * 1024 * 1024)
