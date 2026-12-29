@@ -1,0 +1,108 @@
+---
+import '@astrojs/starlight/style/markdown.css';
+
+const rawHtml = await Astro.slots.render('default');
+
+function stripTags(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function wrapTablesWithScrollRegions(html: string): string {
+  const matches = Array.from(html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi));
+  if (matches.length === 0) return html;
+
+  const baseLabels = matches.map((m) => {
+    const before = html.slice(0, m.index ?? 0);
+    const headings = Array.from(before.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi));
+    const lastHeading = headings.at(-1)?.[2];
+    const headingText = lastHeading ? stripTags(lastHeading) : '';
+    return headingText ? `${headingText} table` : 'Scrollable table';
+  });
+
+  const totals = new Map<string, number>();
+  for (const label of baseLabels) {
+    totals.set(label, (totals.get(label) ?? 0) + 1);
+  }
+
+  const seen = new Map<string, number>();
+  let result = '';
+  let cursor = 0;
+
+  matches.forEach((m, i) => {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const base = baseLabels[i];
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const label = (totals.get(base) ?? 1) > 1 ? `${base} ${n}` : base;
+
+    result += html.slice(cursor, start);
+    result += `<div class="sl-table-scroll" tabindex="0" role="region" aria-label="${escapeAttr(label)}">${m[0]}</div>`;
+    cursor = end;
+  });
+
+  result += html.slice(cursor);
+  return result;
+}
+
+function deduplicatePreRegionLabels(html: string): string {
+  const prePattern = /<pre\b([^>]*\brole=(["'])region\2[^>]*)>/gi;
+  const matches = Array.from(html.matchAll(prePattern));
+  if (matches.length === 0) return html;
+
+  const labelPattern = /\baria-label=(["'])(.*?)\1/i;
+  const labels = matches.map((m) => stripTags(m[1].match(labelPattern)?.[2] || 'Code block') || 'Code block');
+
+  const totals = new Map<string, number>();
+  for (const label of labels) {
+    totals.set(label, (totals.get(label) ?? 0) + 1);
+  }
+
+  const seen = new Map<string, number>();
+  let result = '';
+  let cursor = 0;
+
+  matches.forEach((m, i) => {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const base = labels[i];
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const unique = (totals.get(base) ?? 1) > 1 ? `${base} ${n}` : base;
+
+    let attrs = m[1];
+    if (labelPattern.test(attrs)) {
+      attrs = attrs.replace(labelPattern, `aria-label="${escapeAttr(unique)}"`);
+    } else {
+      attrs += ` aria-label="${escapeAttr(unique)}"`;
+    }
+
+    result += html.slice(cursor, start);
+    result += `<pre${attrs}>`;
+    cursor = end;
+  });
+
+  result += html.slice(cursor);
+  return result;
+}
+
+const processedHtml = deduplicatePreRegionLabels(wrapTablesWithScrollRegions(rawHtml));
+---
+
+<div class="sl-markdown-content" set:html={processedHtml} />
