@@ -30,12 +30,12 @@
         ],
         "importsOnly": []
       },
-      "cohesion": 0.439274,
+      "cohesion": 0.440277,
       "cohesionDropped": false,
       "confidence": "low",
       "highWater": null,
       "name": "colab_runner",
-      "qualifyingSourceCommits": 28,
+      "qualifyingSourceCommits": 29,
       "rebaseline": null
     },
     {
@@ -64,12 +64,12 @@
         "importsAndCoChanges": [],
         "importsOnly": []
       },
-      "cohesion": 0.193475,
+      "cohesion": 0.197221,
       "cohesionDropped": false,
       "confidence": "low",
       "highWater": null,
       "name": "tests",
-      "qualifyingSourceCommits": 25,
+      "qualifyingSourceCommits": 27,
       "rebaseline": null
     }
   ],
@@ -187,8 +187,8 @@
         "path": "SHIP_GATE.md"
       },
       {
-        "commits": 21,
-        "lines": 482,
+        "commits": 22,
+        "lines": 500,
         "path": "atlas/README.md"
       },
       {
@@ -197,18 +197,18 @@
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 21,
-        "lines": 1558,
+        "commits": 22,
+        "lines": 1592,
         "path": "atlas/page.json"
       },
       {
-        "commits": 21,
-        "lines": 4075,
+        "commits": 22,
+        "lines": 4204,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 21,
-        "lines": 11494,
+        "commits": 22,
+        "lines": 11891,
         "path": "atlas/structure.json"
       },
       {
@@ -232,8 +232,8 @@
         "path": "colab_runner/cards.py"
       },
       {
-        "commits": 11,
-        "lines": 1046,
+        "commits": 12,
+        "lines": 1561,
         "path": "colab_runner/colab_cli.py"
       },
       {
@@ -242,8 +242,8 @@
         "path": "colab_runner/errors.py"
       },
       {
-        "commits": 11,
-        "lines": 3228,
+        "commits": 12,
+        "lines": 3304,
         "path": "colab_runner/launcher.py"
       },
       {
@@ -262,8 +262,8 @@
         "path": "colab_runner/queue.py"
       },
       {
-        "commits": 15,
-        "lines": 1384,
+        "commits": 16,
+        "lines": 1394,
         "path": "colab_runner/runner.py"
       },
       {
@@ -697,8 +697,13 @@
         "path": "tests/test_shard.py"
       },
       {
-        "commits": 7,
-        "lines": 1365,
+        "commits": 2,
+        "lines": 412,
+        "path": "tests/test_stitch_security_perf.py"
+      },
+      {
+        "commits": 8,
+        "lines": 1376,
         "path": "tests/test_tokens.py"
       },
       {
@@ -742,9 +747,9 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-29T20:04:58.154Z",
+  "generatedAt": "2026-12-29T20:17:09.720Z",
   "generatedFrom": {
-    "commit": "55883ac0e3f5b6cf1aea76aa03d37ec30e690602"
+    "commit": "fa005e80849a4db12cbe64cbc055830dda2beb0c"
   },
   "packageImports": {
     "filesWithLeftOutImports": 0,
@@ -919,43 +924,43 @@
     {
       "a": "atlas/README.md",
       "b": "atlas/page.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
       "a": "atlas/README.md",
       "b": "atlas/statistics.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
       "a": "atlas/README.md",
       "b": "atlas/structure.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
       "a": "atlas/page.json",
       "b": "atlas/statistics.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
       "a": "atlas/page.json",
       "b": "atlas/structure.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
       "a": "atlas/statistics.json",
       "b": "atlas/structure.json",
-      "either": 19,
-      "shared": 19,
+      "either": 20,
+      "shared": 20,
       "strength": 1
     },
     {
@@ -989,16 +994,16 @@
     {
       "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
-      "either": 14,
-      "shared": 10,
-      "strength": 0.714286
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
     },
     {
       "a": "colab_runner/colab_cli.py",
       "b": "tests/test_tokens.py",
-      "either": 10,
-      "shared": 6,
-      "strength": 0.6
+      "either": 11,
+      "shared": 7,
+      "strength": 0.636364
     },
     {
       "a": "colab_runner/errors.py",
@@ -1010,23 +1015,23 @@
     {
       "a": "colab_runner/launcher.py",
       "b": "colab_runner/manifest.py",
-      "either": 10,
+      "either": 11,
       "shared": 6,
-      "strength": 0.6
+      "strength": 0.545455
     },
     {
       "a": "colab_runner/launcher.py",
       "b": "tests/test_cards_and_manifest.py",
-      "either": 11,
+      "either": 12,
       "shared": 6,
-      "strength": 0.545455
+      "strength": 0.5
     },
     {
       "a": "colab_runner/launcher.py",
       "b": "tests/test_launcher.py",
-      "either": 11,
+      "either": 12,
       "shared": 6,
-      "strength": 0.545455
+      "strength": 0.5
     },
     {
       "a": "colab_runner/queue.py",
@@ -1044,7 +1049,7 @@
     }
   ],
   "parameters": {
-    "appliedChangesetLimit": 33,
+    "appliedChangesetLimit": 33.25,
     "changeset": 50,
     "changesetFraction": 0.25,
     "cohesionDrop": 0.2,
@@ -1053,16 +1058,16 @@
     "floor": "fallen",
     "floorHeld": false,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-12-11T08:01:00-05:00",
-    "inScopeFiles": 132,
+    "headDate": "2026-12-29T15:10:41-05:00",
+    "inScopeFiles": 133,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 38,
+    "qualifyingCommits": 40,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-06-14T13:01:00.000Z",
+    "since": "2026-07-02T20:10:41.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

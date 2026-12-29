@@ -28,6 +28,8 @@ from colab_runner.cards import (
 from colab_runner.colab_cli import (
     KILL_WAIT_S, TIMEOUT_RC, TPU_OPEN_TIMEOUT_S, BackgroundCall, BinaryDownloadRefused, CliResult, Colab,
     QuarantineEscape,
+    _has_ctrl_or_nul,
+    _validate_download_paths,
     cli_from_env,
     default_quarantine_dir,
     parse_sessions_output,
@@ -782,6 +784,7 @@ class LocalColab(Colab):
             self.argv = saved_argv
 
     def download(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
+        _validate_download_paths(remote, local)
         try:
             src = self._translate_remote(remote)
             if not src.exists():
@@ -793,12 +796,14 @@ class LocalColab(Colab):
             shutil.copyfile(src, dst)
             return CliResult(0, "")
         finally:
-            scrub_local(
-                local, quarantine_dir=self.quarantine_dir, base_dir=self._base_dir,
-                log=self.log, on_quarantine=self.on_quarantine,
-            )
+            if not self._skip_download_scrub:
+                scrub_local(
+                    local, quarantine_dir=self.quarantine_dir, base_dir=self._base_dir,
+                    log=self.log, on_quarantine=self.on_quarantine,
+                )
 
     def download_unscrubbed(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
+        _validate_download_paths(remote, local)
         src = self._translate_remote(remote)
         if not src.exists():
             return CliResult(1, "", "no such file: %s" % remote)
@@ -1008,13 +1013,62 @@ def _unlink_partial_file(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def _parse_tar_parts(out_text: str) -> Optional[list[tuple[str, int, str]]]:
+_TAR_PART_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.tar\.part\d{4}$")
+_TAR_PART_REL_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_TAR_SHELL_META_CHARS = frozenset(";|&$`<>'\"")
+
+
+def _is_safe_tar_part_path(path: str, expected_dir: Optional[str] = None) -> bool:
+    if not path or path != path.strip() or path.startswith("-"):
+        return False
+    if _has_ctrl_or_nul(path):
+        return False
+    norm = path.replace("\\", "/")
+    if expected_dir is not None:
+        base = expected_dir.replace("\\", "/").rstrip("/")
+        if not base:
+            return False
+        prefix = base + "/"
+        cmp_norm = norm.lower() if os.name == "nt" else norm
+        cmp_prefix = prefix.lower() if os.name == "nt" else prefix
+        if not cmp_norm.startswith(cmp_prefix):
+            return False
+        tail = norm[len(prefix):]
+        if not tail or tail.startswith("/") or tail.endswith("/"):
+            return False
+        if any(ch in _TAR_SHELL_META_CHARS or ch.isspace() for ch in tail):
+            return False
+        segs = tail.split("/")
+        if any(seg in ("", ".", "..") or seg.startswith("-") for seg in segs):
+            return False
+        if not all(_TAR_PART_REL_SEG_RE.fullmatch(seg) for seg in segs[:-1]):
+            return False
+        return _TAR_PART_NAME_RE.fullmatch(segs[-1]) is not None
+    if any(ch in _TAR_SHELL_META_CHARS or ch.isspace() for ch in norm):
+        return False
+    if norm.endswith("/") or "//" in norm:
+        return False
+    segs = norm.split("/")
+    if segs[0] == "":
+        segs = segs[1:]
+    elif len(segs[0]) == 2 and segs[0][1] == ":" and segs[0][0].isalpha():
+        segs = segs[1:]
+    if not segs:
+        return False
+    if any(seg in ("", ".", "..") or seg.startswith("-") for seg in segs):
+        return False
+    return _TAR_PART_NAME_RE.fullmatch(segs[-1]) is not None
+
+
+def _parse_tar_parts(out_text: str, *, expected_dir: Optional[str] = None) -> Optional[list[tuple[str, int, str]]]:
     parts: list[tuple[str, int, str]] = []
     for ln in (out_text or "").splitlines():
         if not ln.startswith("CR_TAR_PART "):
             continue
         fields = ln[len("CR_TAR_PART "):].rsplit(" ", 2)
         if len(fields) != 3 or not fields[0] or not fields[1].isdigit() or not _PART_SHA_RE.fullmatch(fields[2]):
+            return None
+        if not _is_safe_tar_part_path(fields[0], expected_dir=expected_dir):
             return None
         parts.append((fields[0], int(fields[1]), fields[2]))
     return parts or None
@@ -1027,10 +1081,15 @@ def _assemble_tar_parts(
     rel: str,
     assembled: Path,
     next_timeout: Optional[Callable[[], Optional[float]]],
+    *,
+    expected_dir: Optional[str] = None,
 ) -> tuple[Optional[str], bool]:
     part_local = stage_root / "part.bin"
     with assembled.open("wb") as out_fh:
         for p_path, p_size, p_sha in parts:
+            if not _is_safe_tar_part_path(p_path, expected_dir=expected_dir):
+                runner.log("output %s rejected unsafe part path %r" % (rel, p_path))
+                return "OUTPUT_TAR_CORRUPT", True
             dl_t = runner.download_timeout_s if next_timeout is None else next_timeout()
             if dl_t is None:
                 return None, False
@@ -1106,7 +1165,8 @@ def _download_declared_outputs(
             ))
             if not (tar_res.ok and "CR_TAR_READY" in tar_res.out):
                 continue
-            parts = _parse_tar_parts(tar_res.out)
+            expected_out_dir = "/%s_out" % job if base == "/" else out_prefix
+            parts = _parse_tar_parts(tar_res.out, expected_dir=expected_out_dir)
             if parts is None:
                 code = "OUTPUT_TAR_CORRUPT"
                 if output_errors is not None:
@@ -1124,7 +1184,9 @@ def _download_declared_outputs(
             stage_root.mkdir(mode=0o700, parents=False)
             try:
                 assembled = stage_root / "archive.tar"
-                status, ok_budget = _assemble_tar_parts(runner, parts, stage_root, rel, assembled, next_timeout)
+                status, ok_budget = _assemble_tar_parts(
+                    runner, parts, stage_root, rel, assembled, next_timeout, expected_dir=expected_out_dir,
+                )
                 if not ok_budget:
                     completed = False
                     break

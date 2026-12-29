@@ -18,7 +18,8 @@ The wrapper never parses CLI output beyond what its callers ask for, and never d
 
 from __future__ import annotations
 
-import io
+import codecs
+import functools
 import os
 import re
 import shlex
@@ -184,12 +185,151 @@ EXTRA_BYTE_TOKEN_PATTERNS: list[tuple[str, re.Pattern[bytes]]] = [
 ]
 
 
+def _has_ctrl_or_nul(value: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+
+
+def _validate_download_paths(remote: str, local: str | os.PathLike[str]) -> None:
+    """Validate remote and local paths before spawning `colab download` (blocks flag injection & remote traversal)."""
+    if not isinstance(remote, str) or not remote or remote.startswith("-"):
+        raise Refused(
+            "OUTPUT_PATH_INVALID",
+            "remote download path must be non-empty and must not start with '-' (got %r)" % (remote,),
+        )
+    if _has_ctrl_or_nul(remote):
+        raise Refused(
+            "OUTPUT_PATH_INVALID",
+            "remote download path must not contain NUL or control characters (got %r)" % (remote,),
+        )
+    if ".." in remote.replace("\\", "/").split("/"):
+        raise Refused(
+            "OUTPUT_PATH_INVALID",
+            "remote download path must not contain '..' traversal segments (got %r)" % (remote,),
+        )
+    local_str = str(local)
+    if not local_str or local_str.startswith("-"):
+        raise Refused(
+            "OUTPUT_PATH_INVALID",
+            "local download path must be non-empty and must not start with '-' (got %r)" % (local,),
+        )
+    if _has_ctrl_or_nul(local_str):
+        raise Refused(
+            "OUTPUT_PATH_INVALID",
+            "local download path must not contain NUL or control characters (got %r)" % (local,),
+        )
+
+
 def scrub_extra_tokens(text: str) -> str:
     """The extra token families (EXTRA_TOKEN_PATTERNS), applied after the vendored library's own scrub."""
     out = text
-    for _name, pattern, repl in EXTRA_TOKEN_PATTERNS:
-        out = pattern.sub(repl, out)
+    if not out:
+        return out
+    for name, pattern, repl in EXTRA_TOKEN_PATTERNS:
+        spec = _FAST_EXTRA_SPECS.get(name)
+        if spec is None:
+            out = pattern.sub(repl, out)
+            continue
+        prefixes, fast_pat, keep_group1, is_boundary = spec
+        if not any(p in out for p in prefixes):
+            continue
+        if is_boundary:
+            out = _sub_with_boundary(fast_pat, repl, out, keep_group1=keep_group1)
+        else:
+            out = fast_pat.sub(repl, out)
     return out
+
+
+_WORD_CHAR_RE = re.compile(r"\w")
+_GITHUB_TOKEN_PREFIXES = ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")
+
+
+def _sub_with_boundary(
+    fast_pat: re.Pattern[str], repl: str, text: str, *, keep_group1: bool = False
+) -> str:
+    """Apply `fast_pat` (which omits a leading `\\b` so CPython uses literal prefix fast-scan) only at word boundaries."""
+    pos = 0
+    m = fast_pat.search(text, pos)
+    if m is None:
+        return text
+    parts: list[str] | None = None
+    last = 0
+    while m is not None:
+        start = m.start()
+        if start > 0 and _WORD_CHAR_RE.match(text[start - 1]):
+            pos = start + 1
+            m = fast_pat.search(text, pos)
+            continue
+        if parts is None:
+            parts = []
+        parts.append(text[last:start])
+        parts.append(m.group(1) + "[REDACTED]" if keep_group1 else repl)
+        last = m.end()
+        pos = last if last > start else start + 1
+        m = fast_pat.search(text, pos)
+    if parts is None:
+        return text
+    parts.append(text[last:])
+    return "".join(parts)
+
+
+# Literal prefix guards + leading-\b-free fast patterns matching lg.TOKEN_SCRUB_PATTERNS (which stays pinned byte-for-byte).
+_FAST_LIB_SPECS: dict[str, tuple[tuple[str, ...], re.Pattern[str], bool, bool]] = {
+    r"(colab-runtime-proxy-token=)[^\s&\"']+": (
+        ("colab-runtime-proxy-token=",),
+        re.compile(r"(colab-runtime-proxy-token=)[^\s&\"']+"),
+        True,
+        False,
+    ),
+    r"(access_token=)[^\s&\"']+": (
+        ("access_token=",),
+        re.compile(r"(access_token=)[^\s&\"']+"),
+        True,
+        False,
+    ),
+    r"(Bearer\s+)[A-Za-z0-9._\-]+": (
+        ("Bearer",),
+        re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+"),
+        True,
+        False,
+    ),
+    r"\bhf_[A-Za-z0-9]{16,}\b": (
+        ("hf_",),
+        re.compile(r"hf_[A-Za-z0-9]{16,}\b"),
+        False,
+        True,
+    ),
+}
+
+# Literal prefix guards + leading-\b-free fast patterns matching EXTRA_TOKEN_PATTERNS.
+_FAST_EXTRA_SPECS: dict[str, tuple[tuple[str, ...], re.Pattern[str], bool, bool]] = {
+    "ya29": (("ya29.",), re.compile(r"(ya29\.)[A-Za-z0-9._-]+"), True, True),
+    "google_refresh_token": (("1//",), re.compile(r"(1//)[A-Za-z0-9._-]{10,}"), True, True),
+    "jwt": (
+        ("eyJ",),
+        re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+        False,
+        True,
+    ),
+    "hf_token_env": (("HF_TOKEN=",), re.compile(r"(HF_TOKEN=)[^\s&\"']+"), True, False),
+    "github_token": (_GITHUB_TOKEN_PREFIXES, re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}\b"), False, True),
+    "github_pat": (("github_pat_",), re.compile(r"github_pat_[A-Za-z0-9_]{20,}\b"), False, True),
+}
+
+_LIB_BYTE_PREFIXES: dict[str, tuple[bytes, ...]] = {
+    "colab-runtime-proxy-token": (b"colab-runtime-proxy-token=",),
+    "access_token": (b"access_token=",),
+    "Bearer": (b"Bearer",),
+    "hf_": (b"hf_",),
+}
+
+_EXTRA_BYTE_PREFIXES: dict[str, tuple[bytes, ...]] = {
+    "ya29": (b"ya29.",),
+    "google_refresh_token": (b"1//",),
+    "jwt": (b"eyJ",),
+    "hf_token_env": (b"HF_TOKEN=",),
+    "github_token": (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_"),
+    "github_pat": (b"github_pat_",),
+}
 
 
 # The binary scan's one departure from the twins: `Bearer` + space + a word is ordinary prose ("Flame Bearer of the
@@ -227,12 +367,18 @@ def binary_token_hit(data: bytes) -> Optional[str]:
     then the extra families of EXTRA_BYTE_TOKEN_PATTERNS), with the Bearer twin's value required to be
     token-shaped."""
     for name, bpat in BYTE_TOKEN_PATTERNS:
+        prefixes = _LIB_BYTE_PREFIXES.get(name)
+        if prefixes is not None and not any(p in data for p in prefixes):
+            continue
         if name == BEARER_NAME:
             if _bearer_hit(bpat, data):
                 return name
         elif bpat.search(data):
             return name
     for name, bpat in EXTRA_BYTE_TOKEN_PATTERNS:
+        prefixes = _EXTRA_BYTE_PREFIXES.get(name)
+        if prefixes is not None and not any(p in data for p in prefixes):
+            continue
         if bpat.search(data):
             return name
     return None
@@ -304,20 +450,44 @@ _HOME_PATH_RE = re.compile(
 _HOME_TRAIL_RE = r"(?=(?:\\\\|\\|/)|$|[\s\"'`),;:|│])"
 
 
+@functools.lru_cache(maxsize=16)
+def _compiled_home_env_re(
+    home_raw: str, userprofile_raw: str, tempdir_raw: str
+) -> Optional[re.Pattern[str]]:
+    tmp_resolved = str(Path(tempdir_raw).resolve())
+    cands: list[str] = []
+    seen: set[str] = set()
+    for raw in (home_raw.strip(), userprofile_raw.strip()):
+        if not raw or len(Path(raw).parts) < 2 or str(Path(raw).resolve()) == tmp_resolved:
+            continue
+        stripped = raw.rstrip("/\\")
+        for cand in (stripped, stripped.replace("\\", "/")):
+            if cand and cand not in seen:
+                seen.add(cand)
+                cands.append(cand)
+    if not cands:
+        return None
+    cands.sort(key=len, reverse=True)
+    return re.compile(
+        r"(?<![A-Za-z0-9._/-])(?:" + "|".join(re.escape(c) for c in cands) + r")" + _HOME_TRAIL_RE
+    )
+
+
 def scrub_home_paths(text: Optional[str]) -> str:
     """Replace local user home directory paths (e.g. from CLI tracebacks) with `~`."""
     out = text or ""
     if not out:
         return out
-    tmp_resolved = str(Path(tempfile.gettempdir()).resolve())
-    for var in ("HOME", "USERPROFILE"):
-        raw = (os.environ.get(var) or "").strip()
-        if not raw or len(Path(raw).parts) < 2 or str(Path(raw).resolve()) == tmp_resolved:
-            continue
-        for cand in {raw.rstrip("/\\"), raw.rstrip("/\\").replace("\\", "/")}:
-            if cand:
-                out = re.sub(r"(?<![A-Za-z0-9._/-])" + re.escape(cand) + _HOME_TRAIL_RE, "~", out)
-    return _HOME_PATH_RE.sub("~", out)
+    env_re = _compiled_home_env_re(
+        os.environ.get("HOME") or "",
+        os.environ.get("USERPROFILE") or "",
+        tempfile.gettempdir(),
+    )
+    if env_re is not None:
+        out = env_re.sub("~", out)
+    if "/" in out or "\\" in out:
+        out = _HOME_PATH_RE.sub("~", out)
+    return out
 
 
 def scrub(text: Optional[str]) -> str:
@@ -328,7 +498,22 @@ def scrub(text: Optional[str]) -> str:
 def scrub_tokens(text: Optional[str]) -> str:
     """Tokens only (the vendored library's, then the extra families): for CLI output the runner still parses,
     whose local paths must stay intact."""
-    return scrub_extra_tokens(lg.scrub_colab_tokens(text or ""))
+    out = text or ""
+    if not out:
+        return out
+    for pattern, repl in lg.TOKEN_SCRUB_PATTERNS:
+        spec = _FAST_LIB_SPECS.get(pattern.pattern)
+        if spec is None:
+            out = pattern.sub(repl, out)
+            continue
+        prefixes, fast_pat, keep_group1, is_boundary = spec
+        if not any(p in out for p in prefixes):
+            continue
+        if is_boundary:
+            out = _sub_with_boundary(fast_pat, repl, out, keep_group1=keep_group1)
+        else:
+            out = fast_pat.sub(repl, out)
+    return scrub_extra_tokens(out)
 
 
 @dataclass
@@ -476,6 +661,7 @@ class Colab:
         self.log = log
         self.on_quarantine = on_quarantine
         self._base_dir: Optional[Path] = None
+        self._skip_download_scrub: bool = False
         self.last_tpu_shim_used: Optional[bool] = None
 
     def run(self, args: Sequence[str], timeout: float, *, raw_argv: bool = False) -> CliResult:
@@ -535,16 +721,19 @@ class Colab:
     def download(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
         """`colab download`; whatever is at `local` afterwards runs through `scrub_local` before the call returns or
         raises, whatever the rc: a timed-out, failed or interrupted transfer can leave partial bytes."""
+        _validate_download_paths(remote, local)
         try:
             return self.run(["download", "-s", session, remote, local], timeout)
         finally:
-            scrub_local(
-                local, quarantine_dir=self.quarantine_dir, base_dir=self._base_dir,
-                log=self.log, on_quarantine=self.on_quarantine,
-            )
+            if not self._skip_download_scrub:
+                scrub_local(
+                    local, quarantine_dir=self.quarantine_dir, base_dir=self._base_dir,
+                    log=self.log, on_quarantine=self.on_quarantine,
+                )
 
     def download_unscrubbed(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
         """Download `remote` without running `scrub_local` on the transfer itself (staging tar archives only)."""
+        _validate_download_paths(remote, local)
         return self.run(["download", "-s", session, remote, local], timeout)
 
     def stop(self, session: str, timeout: float = 120.0) -> CliResult:
@@ -743,6 +932,273 @@ def _quarantine_dest(src: Path, root: Path, quarantine_dir: Path, base_dir: Opti
     return dest
 
 
+_SCRUB_CHUNK_BYTES = 1024 * 1024
+_BINARY_OVERLAP_BYTES = 8192
+_TEXT_OVERLAP_CHARS = 4096
+_TRAILING_BEARER_RE = re.compile(r"Bearer\s+$")
+_SAFE_DELIM_RE = re.compile(r"[\s&\"']")
+_CONTINUATION_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"(?:colab-runtime-proxy-token=|access_token=|HF_TOKEN=)[^\s&\"']+$"), re.compile(r"[^\s&\"']+")),
+    (re.compile(r"(?:Bearer\s+|ya29\.|1//)[A-Za-z0-9._-]+$"), re.compile(r"[A-Za-z0-9._-]+")),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$"), re.compile(r"[A-Za-z0-9_-]+")),
+    (re.compile(r"github_pat_[A-Za-z0-9_]+$"), re.compile(r"[A-Za-z0-9_]+")),
+    (re.compile(r"(?:hf_|gh[pousr]_)[A-Za-z0-9]+$"), re.compile(r"[A-Za-z0-9]+")),
+)
+
+
+def _normalize_newlines(text: str) -> str:
+    if "\r" not in text:
+        return text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _binary_token_hit_stream(path: Path, *, chunk_bytes: int = _SCRUB_CHUNK_BYTES) -> Optional[str]:
+    """Stream-scan a binary file for token matches using a fixed overlap window."""
+    overlap = b""
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_bytes)
+            if not chunk:
+                break
+            window = overlap + chunk if overlap else chunk
+            hit = binary_token_hit(window)
+            if hit is not None:
+                return hit
+            overlap = window[-_BINARY_OVERLAP_BYTES:]
+    return None
+
+
+def _find_text_cut(buf: str) -> tuple[int, bool]:
+    """Find a safe split point in `buf` that avoids cutting inside a token or after `Bearer\\s+`.
+
+    Returns `(cut_index, forced_cut)`. When `forced_cut` is False, `buf[:cut_index]` ends on a delimiter
+    safe for all token patterns; when True, no delimiter existed in `buf` so we fall back to overlap cutting.
+    """
+    nl = buf.rfind("\n")
+    if nl != -1:
+        cut = nl + 1
+        while cut > 0 and _TRAILING_BEARER_RE.search(buf[max(0, cut - 64):cut]):
+            # Back up before `Bearer` so the next chunk sees `Bearer\s+<token>` whole.
+            b_idx = buf.rfind("Bearer", 0, cut)
+            if b_idx <= 0:
+                return 0, False
+            # Avoid splitting `HF_TOKEN=Bearer ` or `access_token=Bearer ` across chunks.
+            if buf[b_idx - 1] == "=":
+                return 0, False
+            cut = b_idx
+        return cut, False
+    # No newline: look for the last safe delimiter (`\s`, `&`, `"`, `'`).
+    m_pos = -1
+    for ch in (" ", "\t", "&", '"', "'"):
+        idx = buf.rfind(ch)
+        if idx > m_pos:
+            m_pos = idx
+    if m_pos == -1:
+        for m in _SAFE_DELIM_RE.finditer(buf):
+            m_pos = m.start()
+    if m_pos != -1:
+        cut = m_pos + 1
+        while cut > 0 and _TRAILING_BEARER_RE.search(buf[max(0, cut - 64):cut]):
+            b_idx = buf.rfind("Bearer", 0, cut)
+            if b_idx <= 0:
+                return 0, False
+            cut = b_idx
+        return cut, False
+    if len(buf) > _TEXT_OVERLAP_CHARS:
+        return len(buf) - _TEXT_OVERLAP_CHARS, True
+    return 0, False
+
+
+def _detect_continuation(head: str) -> Optional[re.Pattern[str]]:
+    """When a forced cut lands mid-token in an unbroken run, return the continuation char-class regex."""
+    tail = head[-4096:] if len(head) > 4096 else head
+    for pat, cont in _CONTINUATION_RULES:
+        if pat.search(tail):
+            return cont
+    return None
+
+
+def _copy_normalized_prefix(src: Path, dst_fh, byte_count: int, chunk_bytes: int) -> None:
+    """Copy the first `byte_count` UTF-8 bytes of `src` into `dst_fh` with CRLF/CR normalized to LF."""
+    if byte_count <= 0:
+        return
+    decoder = codecs.getincrementaldecoder("utf-8")("strict")
+    remaining = byte_count
+    pending_cr = False
+    with src.open("rb") as in_fh:
+        while remaining > 0:
+            raw = in_fh.read(min(chunk_bytes, remaining))
+            if not raw:
+                break
+            remaining -= len(raw)
+            text = decoder.decode(raw, final=(remaining == 0))
+            if pending_cr:
+                text = "\r" + text
+                pending_cr = False
+            if remaining > 0 and text.endswith("\r"):
+                pending_cr = True
+                text = text[:-1]
+            dst_fh.write(_normalize_newlines(text).encode("utf-8"))
+        if pending_cr:
+            dst_fh.write(b"\n")
+
+
+def _atomic_replace_file(tmp_path: Path, target: Path, mode: int) -> None:
+    if os.name == "posix":
+        try:
+            os.chmod(tmp_path, mode)
+        except OSError:
+            pass
+    os.replace(tmp_path, target)
+
+
+def _scrub_file_content(p: Path) -> Optional[str]:
+    """Scrub a single regular file in place (streaming for large files). Returns binary token hit name or None."""
+    try:
+        st = p.stat()
+        file_size = st.st_size
+        mode = stat.S_IMODE(st.st_mode)
+    except OSError:
+        _unlink_quiet(p)
+        return None
+
+    # Fast path for small files: single read, zero temp-file work when clean.
+    if file_size <= _SCRUB_CHUNK_BYTES:
+        try:
+            data = p.read_bytes()
+        except OSError:
+            _unlink_quiet(p)
+            return None
+        if b"\x00" in data:
+            return binary_token_hit(data)
+        try:
+            text = data.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return binary_token_hit(data)
+        raw = _normalize_newlines(text)
+        scrubbed = scrub_tokens(raw)
+        if scrubbed != raw:
+            tmp_path: Optional[Path] = None
+            try:
+                fd, tmp_name = tempfile.mkstemp(prefix=".cr-scrub-", dir=p.parent)
+                tmp_path = Path(tmp_name)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(scrubbed.encode("utf-8"))
+                _atomic_replace_file(tmp_path, p, mode)
+                tmp_path = None
+            except OSError:
+                if tmp_path is not None:
+                    _unlink_quiet(tmp_path)
+                _unlink_quiet(p)
+        return None
+
+    # Streaming path for large files: bounded memory + atomic replace only when modified.
+    decoder = codecs.getincrementaldecoder("utf-8")("strict")
+    carry = ""
+    clean_bytes = 0
+    tmp_fh = None
+    tmp_path = None
+    active_trim: Optional[re.Pattern[str]] = None
+    is_binary = False
+    try:
+        with p.open("rb") as fh:
+            while True:
+                raw_chunk = fh.read(_SCRUB_CHUNK_BYTES)
+                eof = not raw_chunk
+                if not eof:
+                    if b"\x00" in raw_chunk:
+                        is_binary = True
+                        break
+                    try:
+                        decoded = decoder.decode(raw_chunk, final=False)
+                    except UnicodeDecodeError:
+                        is_binary = True
+                        break
+                else:
+                    try:
+                        decoded = decoder.decode(b"", final=True)
+                    except UnicodeDecodeError:
+                        is_binary = True
+                        break
+                if not decoded and not eof:
+                    continue
+                buf = carry + decoded
+                carry = ""
+                if active_trim is not None and buf:
+                    m_cont = active_trim.match(buf)
+                    if m_cont is not None:
+                        skipped = m_cont.end()
+                        if skipped == len(buf) and not eof:
+                            continue
+                        buf = buf[skipped:]
+                    active_trim = None
+                if not buf:
+                    if eof:
+                        break
+                    continue
+                forced_cut = False
+                if not eof:
+                    # Keep a trailing CR attached to the next chunk so CRLF is never split.
+                    if buf.endswith("\r"):
+                        carry = "\r"
+                        buf = buf[:-1]
+                    cut, forced_cut = _find_text_cut(buf)
+                    if cut <= 0:
+                        carry = buf + carry
+                        continue
+                    head = buf[:cut]
+                    carry = buf[cut:] + carry
+                else:
+                    head = buf
+                norm_head = _normalize_newlines(head)
+                scrubbed_head = scrub_tokens(norm_head)
+                changed = scrubbed_head != norm_head
+                if forced_cut and changed:
+                    active_trim = _detect_continuation(head)
+                if tmp_fh is None:
+                    if not changed:
+                        clean_bytes += len(head.encode("utf-8"))
+                    else:
+                        fd, tmp_name = tempfile.mkstemp(prefix=".cr-scrub-", dir=p.parent)
+                        tmp_path = Path(tmp_name)
+                        tmp_fh = os.fdopen(fd, "wb")
+                        _copy_normalized_prefix(p, tmp_fh, clean_bytes, _SCRUB_CHUNK_BYTES)
+                        tmp_fh.write(scrubbed_head.encode("utf-8"))
+                else:
+                    tmp_fh.write(scrubbed_head.encode("utf-8"))
+                if eof:
+                    break
+    except OSError:
+        if tmp_fh is not None:
+            tmp_fh.close()
+        if tmp_path is not None:
+            _unlink_quiet(tmp_path)
+        _unlink_quiet(p)
+        return None
+
+    if is_binary:
+        if tmp_fh is not None:
+            tmp_fh.close()
+        if tmp_path is not None:
+            _unlink_quiet(tmp_path)
+        try:
+            return _binary_token_hit_stream(p)
+        except OSError:
+            _unlink_quiet(p)
+            return None
+
+    if tmp_fh is not None and tmp_path is not None:
+        try:
+            tmp_fh.close()
+            _atomic_replace_file(tmp_path, p, mode)
+            tmp_path = None
+        except OSError:
+            if tmp_path is not None:
+                _unlink_quiet(tmp_path)
+            _unlink_quiet(p)
+    return None
+
+
 def scrub_local(
     local,
     *,
@@ -754,10 +1210,11 @@ def scrub_local(
     """Binary-safe scrub of `local` (file or directory).
 
     Text vs binary is decided by content (NUL byte or failed strict UTF-8 decode). Text files are scrubbed in place
-    with `launch_guards.scrub_colab_tokens`; binary files are never rewritten (clean binaries stay byte-identical, while
-    a token match, `binary_token_hit`, moves the file to quarantine and raises `BinaryDownloadRefused`). The
-    quarantine is `quarantine_dir`, or with none a new `bare_quarantine_dir()` under the system temp dir. Unreadable
-    files are removed. Only regular files are read; other entries are unlinked (see `_iter_files`).
+    with `launch_guards.scrub_colab_tokens` and `EXTRA_TOKEN_PATTERNS` (streamed in bounded chunks with atomic
+    replace for large files); binary files are never rewritten (clean binaries stay byte-identical, while a token
+    match, `binary_token_hit`, moves the file to quarantine and raises `BinaryDownloadRefused`). The quarantine is
+    `quarantine_dir`, or with none a new `bare_quarantine_dir()` under the system temp dir. Unreadable files are
+    removed. Only regular files are read; other entries are unlinked (see `_iter_files`).
 
     One failure never stops the scrub of the other files: a hit whose move fails, or whose quarantine path would land
     outside the quarantine (QuarantineEscape, checked before the move), is removed, and a directory that cannot be
@@ -770,21 +1227,7 @@ def scrub_local(
     quarantined: list[dict[str, str]] = []
     removed_hits: list[dict[str, str]] = []
     for p in files:
-        try:
-            data = p.read_bytes()
-        except OSError:
-            _unlink_quiet(p)
-            continue
-        if not is_binary_bytes(data):
-            raw = io.StringIO(data.decode("utf-8"), newline=None).read()
-            scrubbed = scrub_tokens(raw)
-            if scrubbed != raw:
-                try:
-                    p.write_text(scrubbed, encoding="utf-8", newline="\n")
-                except OSError:
-                    _unlink_quiet(p)
-            continue
-        hit = binary_token_hit(data)
+        hit = _scrub_file_content(p)
         if hit is None:
             continue
         if qdir is None:
