@@ -1,20 +1,14 @@
 # colab-runner: how it works
 
-Mapped at 2026-12-29 from commit fa005e8 by Atlas 1.28.0.
+Mapped at 2026-12-29 from commit 062a6e3 by Atlas 1.28.0.
 
 ## What this is
 
 4 parts, mostly Python (58 files), Astro (3), JavaScript (3), shell (3), CSS (2) and TypeScript (2). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-12-29 (55883ac)
+## What changed since 2026-12-29 (fa005e8)
 
-- site/ is now read by tests/test_site_a11y.py.
-- site/astro.config.mjs is now read by tests/test_site_a11y.py.
-- site/package.json is now read by tests/test_site_a11y.py.
-- And 5 more new writers and readers of places.
-- site/src/components/MarkdownContent.astro is new and belongs to no part, so atlas check fails on it against the previous map.
-- site/src/components/Search.astro is new and belongs to no part, so atlas check fails on it against the previous map.
-- 3 files added and 7 changed content, across 1 part.
+Nothing structural changed since 2026-12-29; 4 files changed content.
 
 ## What comes in
 

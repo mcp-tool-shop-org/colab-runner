@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1] - 2026-12-29
+
+- **Security & path validation (`#48`).** Added strict `_validate_download_paths` and `_is_safe_tar_part_path` guards against unsafe `CR_TAR_PART` and download paths.
+- **Scrubber & streaming performance (`#48`).** Cached compiled home-path regexes (`lru_cache`) with a literal-prefix fast scan (`15–24x` speedup on clean 1 MB text), eliminated double-pass download scrubbing via `_skip_download_scrub`, and switched `scrub_local` to 1 MiB streaming chunks with atomic `os.replace`.
+- **Site & accessibility (`#47`).** Upgraded `@mcptoolshop/site-theme` to `2.4.1`, cleared all site audit vulnerabilities (`0` moderate/high), set empty logo alt (`logo.alt: ''`), added WCAG 2.2 AA Starlight dark/light amber tokens, and added stdlib `unittest` site accessibility coverage (`tests/test_site_a11y.py`).
+
 ## [0.4.0] - 2026-12-11
 
 - **Horizontal `2× T4` multi-VM task sharding (`colab_runner shard plan | run | merge`, `#45`).** Added `colab_runner/shard.py` (`plan_shards`, `run_shards`, `merge_shard_outputs`, `recommended_dtype_for_card`) clamping concurrent workers to each card's verified `pool_ceiling` (`2` on `T4`, `3` on `L4`/`A100`/`G4`), injecting `COLAB_SHARD_INDEX`, `COLAB_SHARD_TOTAL`, and `COLAB_SHARD_DTYPE` (`fp16` on `T4` `sm_75`, `bf16` on `sm_80+` & TPUs via `cli_flag == "--tpu"`, `fp32` on `CPU`), sharing `open.lock` across concurrent workers, enforcing explicit `--cap` & `--max-rate` on live GPU runs, supporting `--dry`, `--local-cpu`, `--resume`, and deterministic `.jsonl`/`.json` output merging (`SHARD_COUNT_INVALID`, `SHARD_WORKERS_INVALID`, `SHARD_INPUT_INVALID`, `SHARD_OUTPUT_INVALID`, `SHARD_MERGE_INCOMPLETE`).

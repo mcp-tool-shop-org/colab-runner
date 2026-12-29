@@ -51,7 +51,7 @@
       "files": [
         {
           "constantOnly": true,
-          "hash": "5cca1ad148e240f3f03900d5d7ba879e30cb5e0ff2479567ac66a5616b0e9de4",
+          "hash": "ddbd6d6d4fa6b61fe2641148c7e26741acaf36d40a52321736588f41c8ea682b",
           "path": "colab_runner/__init__.py"
         },
         {
@@ -2077,7 +2077,7 @@
           "path": ".polyglot-pins.json"
         },
         {
-          "hash": "2706cced4d0575245f14029e33f878e471d46b2940da94c8e3856574d957fd38",
+          "hash": "e960029cbea622352a6b5816811b8bd7cb0157d79ded13008417a021057c87a7",
           "path": "CHANGELOG.md"
         },
         {
@@ -2109,7 +2109,7 @@
           "path": "README.ja.md"
         },
         {
-          "hash": "87cea03ec603207cccf110863af7375169b6da8593ccbedebfc58a190682275f",
+          "hash": "888566f8d6a320dea7463b63940bbc0df90e29acbf6936bd0e338eb8e3339606",
           "path": "README.md"
         },
         {
@@ -2137,7 +2137,7 @@
           "path": "codecov.yml"
         },
         {
-          "hash": "559d304a846d8530b458f6731946bcec911854801d40d8c9dfb8c77dc574b0f9",
+          "hash": "053eec23994f934f15258187e396a23957f0ce274995ae4b1c295e11efdc7b90",
           "path": "pyproject.toml"
         },
         {
@@ -3332,7 +3332,7 @@
   ],
   "engine": "1.28.0",
   "generatedFrom": {
-    "commit": "fa005e80849a4db12cbe64cbc055830dda2beb0c",
+    "commit": "062a6e3b2722057caa627305222103571ae72b69",
     "tracked": 128
   },
   "landings": [
