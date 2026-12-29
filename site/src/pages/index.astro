@@ -16,6 +16,8 @@ import { config } from '../site-config';
   logoBadge={config.logoBadge}
   brandName={config.brandName}
   repoUrl={config.repoUrl}
+  handbookUrl={config.handbookUrl ?? 'handbook/'}
+  handbookLabel={config.handbookLabel}
   packageUrl={config.packageUrl}
   packageLabel={config.packageLabel}
   npmUrl={config.npmUrl}
@@ -32,4 +34,75 @@ import { config } from '../site-config';
       {s.kind === 'api' && <ApiList apis={s.apis} />}
     </Section>
   ))}
+
+  <script>
+    const SCROLL_SELECTOR =
+      'main div:has(> table), main [data-copy-card], main [data-copy-card] pre';
+
+    function deriveBaseLabel(el: Element): string {
+      if (el.matches('div:has(> table)')) {
+        const caption = el.querySelector('caption')?.textContent?.trim();
+        if (caption) return caption;
+        const heading = el.closest('section')?.querySelector('h2, h3')?.textContent?.trim();
+        return heading ? `${heading} table` : 'Scrollable table';
+      }
+      const card = el.closest('[data-copy-card]');
+      const copyTitle = card
+        ?.querySelector('[data-copy-title]')
+        ?.getAttribute('data-copy-title')
+        ?.trim();
+      const heading = copyTitle || card?.querySelector('h3, p')?.textContent?.trim();
+      if (el.tagName === 'PRE') {
+        return heading ? `${heading} code` : 'Scrollable code block';
+      }
+      return heading ? `${heading} card` : 'Scrollable code card';
+    }
+
+    function syncScrollRegions() {
+      const elements = Array.from(document.querySelectorAll(SCROLL_SELECTOR));
+      const overflowing: Element[] = [];
+
+      for (const el of elements) {
+        if (el.scrollWidth > el.clientWidth + 1) {
+          overflowing.push(el);
+        } else if (el.getAttribute('data-a11y-scroll') === 'true') {
+          el.removeAttribute('tabindex');
+          el.removeAttribute('role');
+          el.removeAttribute('aria-label');
+          el.removeAttribute('data-a11y-scroll');
+        }
+      }
+
+      const counts = new Map<string, number>();
+      const baseLabels = overflowing.map((el) => {
+        const label = deriveBaseLabel(el);
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+        return label;
+      });
+
+      const seen = new Map<string, number>();
+      overflowing.forEach((el, index) => {
+        const base = baseLabels[index];
+        const total = counts.get(base) ?? 1;
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        const label = total > 1 ? `${base} ${n}` : base;
+
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'region');
+        el.setAttribute('aria-label', label);
+        el.setAttribute('data-a11y-scroll', 'true');
+      });
+    }
+
+    const targets = document.querySelectorAll(SCROLL_SELECTOR);
+    if (targets.length > 0) {
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => syncScrollRegions());
+        targets.forEach((el) => observer.observe(el));
+      }
+      window.addEventListener('resize', syncScrollRegions);
+      syncScrollRegions();
+    }
+  </script>
 </BaseLayout>

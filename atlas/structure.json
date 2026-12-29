@@ -2589,7 +2589,19 @@
           "testFramework": "unittest"
         },
         {
-          "hash": "7a7eb5b0a48ff75bc092ad745df63e4514431916a92f2959a9e1eae0a450ae40",
+          "exports": [
+            "contrast_ratio"
+          ],
+          "hash": "541a3e6349b314f1e4efd3a88bb0d9c14f84b166b915670308ef196d2166b2b1",
+          "names": [
+            "site/astro.config.mjs"
+          ],
+          "path": "tests/test_site_a11y.py",
+          "pytestStyle": true,
+          "testFramework": "unittest"
+        },
+        {
+          "hash": "9a5ff2ebeae46f5b7aabd795e5890b4abc97c1cda05e20272e4392a7e7f3502d",
           "importsFiles": [
             "colab_runner/__init__.py",
             "colab_runner/colab_cli.py",
@@ -2888,7 +2900,7 @@
         {
           "boundary": "tests",
           "depth": 0,
-          "files": 27
+          "files": 28
         }
       ],
       "readers": [],
@@ -2988,7 +3000,7 @@
         },
         {
           "coverage": true,
-          "files": 27,
+          "files": 28,
           "job": "ci",
           "runner": "unittest",
           "step": "Coverage (floor 90)"
@@ -3320,8 +3332,8 @@
   ],
   "engine": "1.28.0",
   "generatedFrom": {
-    "commit": "55883ac0e3f5b6cf1aea76aa03d37ec30e690602",
-    "tracked": 125
+    "commit": "fa005e80849a4db12cbe64cbc055830dda2beb0c",
+    "tracked": 128
   },
   "landings": [
     {
@@ -3830,6 +3842,30 @@
       "writers": []
     },
     {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "rglob",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/astro.config.mjs",
+      "writers": []
+    },
+    {
       "readers": [],
       "target": "site/audit-report.json",
       "tracked": false,
@@ -3853,6 +3889,42 @@
     {
       "readers": [
         {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/package.json",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/src/components/MarkdownContent.astro",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/src/components/Search.astro",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
           "by": "site/astro.config.mjs",
           "call": "content-collection",
           "confidence": "ast"
@@ -3870,6 +3942,42 @@
         }
       ],
       "target": "site/src/content/docs/handbook",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/src/pages/index.astro",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/src/styles/global.css",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "tests/test_site_a11y.py",
+          "call": "read_text",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "site/src/styles/starlight-custom.css",
       "writers": []
     },
     {
@@ -3919,8 +4027,8 @@
       "manifest": "site/package.json",
       "name": "@mcptoolshop/site-theme",
       "purl": "pkg:npm/%40mcptoolshop/site-theme",
-      "range": "^2.2.0",
-      "version": "2.2.0",
+      "range": "^2.4.1",
+      "version": "2.4.1",
       "versionFrom": "site/package-lock.json"
     },
     {
@@ -3958,7 +4066,7 @@
   "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 29,
+  "testFiles": 30,
   "testsNotRun": [
     "examples/repo_repro_audit/sample_target/test_baseline.py"
   ],
@@ -4401,7 +4509,7 @@
       "path": "scripts/ci_install_locked.sh"
     },
     {
-      "hash": "ccf07a3ca23dfc6c13f4cc7c572015998ac1de136033b6d7a40af93b28cdf121",
+      "hash": "e58190c63c7275dd673c1132622ffb81a2d2acd040c6bf0c47a140fa6005a5df",
       "importNames": [
         {
           "form": "import",
@@ -4457,11 +4565,11 @@
       "path": "site/astro.config.mjs"
     },
     {
-      "hash": "41ec5c228253fea2eace9a25bb51e0315a581e240cb9d4d1765f83af0d2b3df6",
+      "hash": "9742d56dfca7461ef61cd9a049feaf713db2be174a4fead42b5883688671187c",
       "path": "site/package-lock.json"
     },
     {
-      "hash": "9c39e620ebae2c5718ecd8c6188bd3451409a614ec8f5308dc15d5fd886e5b91",
+      "hash": "1eea0ad7a1549eb88ced536f2e54545bfcbdd45f2abe972c81feb0fe5ef57370",
       "path": "site/package.json"
     },
     {
@@ -4471,6 +4579,51 @@
     {
       "hash": "282a5460ef3a66923bd89207fabfb0b964c2d511879efc2eef8fc83331ab04cf",
       "path": "site/src/assets/logo.png"
+    },
+    {
+      "hash": "911f4ebf467606a6ae7d086c2972a9e127a77032c8fc0b8c7ca9e12b1392f9a3",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 2,
+          "names": [],
+          "purl": "pkg:npm/%40astrojs/starlight",
+          "sideEffect": true,
+          "specifier": "@astrojs/starlight/style/markdown.css",
+          "typeOnly": false
+        }
+      ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40astrojs/starlight"
+        }
+      ],
+      "path": "site/src/components/MarkdownContent.astro"
+    },
+    {
+      "hash": "d6619c291b141caf7c8a855590c539dfe09c9cbacd775a9ea98af63b9c29497d",
+      "importNames": [
+        {
+          "form": "import",
+          "line": 2,
+          "names": [
+            {
+              "name": "Icon"
+            }
+          ],
+          "purl": "pkg:npm/%40astrojs/starlight",
+          "specifier": "@astrojs/starlight/components",
+          "typeOnly": false
+        }
+      ],
+      "packages": [
+        {
+          "manifest": "site/package.json",
+          "purl": "pkg:npm/%40astrojs/starlight"
+        }
+      ],
+      "path": "site/src/components/Search.astro"
     },
     {
       "constantOnly": true,
@@ -4530,7 +4683,7 @@
       "path": "site/src/content/docs/handbook/security.md"
     },
     {
-      "hash": "4fb84a646c4d833c33f4058e1ed1775849e855c65e5adb7e45d2a633674bd603",
+      "hash": "2d88e34733300f28f829e9df58e1fc0dc972a312298a97f3dfd6b21ecba41f1e",
       "importNames": [
         {
           "form": "import",
@@ -4660,11 +4813,11 @@
       "path": "site/src/site-config.ts"
     },
     {
-      "hash": "29ee8df91833e694bdba973126b34a6177de4cf01dab6d9ef7d3126e8e2b67fb",
+      "hash": "2d71e7da0599dfe03c5b6edb643d587aa83963029bf894422c1cbd21b7871e79",
       "path": "site/src/styles/global.css"
     },
     {
-      "hash": "cdb0845dea4e7835ceb5c750caa9358e03cb03132cd85c17931a9fb96299b94f",
+      "hash": "966ebb0204f09d1dd20fa70192c6ce8378a2a4d64ee27d9d15c6e9eae132db60",
       "path": "site/src/styles/starlight-custom.css"
     },
     {
