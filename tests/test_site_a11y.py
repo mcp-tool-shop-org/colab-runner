@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+import unittest
 from html.parser import HTMLParser
 from pathlib import Path
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SITE_DIR = REPO_ROOT / "site"
@@ -50,124 +49,122 @@ def _extract_css_vars(css: str, selector_substring: str) -> dict[str, str]:
     return tokens
 
 
-def test_site_package_versions_and_overrides() -> None:
-    pkg = json.loads((SITE_DIR / "package.json").read_text(encoding="utf-8"))
-    deps = pkg["dependencies"]
-    overrides = pkg["overrides"]
+class SiteA11yTest(unittest.TestCase):
+    def test_site_package_versions_and_overrides(self) -> None:
+        pkg = json.loads((SITE_DIR / "package.json").read_text(encoding="utf-8"))
+        deps = pkg["dependencies"]
+        overrides = pkg["overrides"]
 
-    assert deps["@mcptoolshop/site-theme"] == "^2.4.1"
-    assert overrides["postcss-selector-parser"] == "^7.2.1"
-    assert overrides["css-what"] == "^8.1.0"
-    assert overrides["domutils"] == "^4.1.2"
+        assert deps["@mcptoolshop/site-theme"] == "^2.4.1"
+        assert overrides["postcss-selector-parser"] == "^7.2.1"
+        assert overrides["css-what"] == "^8.1.0"
+        assert overrides["domutils"] == "^4.1.2"
 
+    def test_global_css_contrast_reflow_and_targets(self) -> None:
+        css = (SITE_DIR / "src" / "styles" / "global.css").read_text(encoding="utf-8")
 
-def test_global_css_contrast_reflow_and_targets() -> None:
-    css = (SITE_DIR / "src" / "styles" / "global.css").read_text(encoding="utf-8")
+        theme_vars = _extract_css_vars(css, "@theme")
+        assert theme_vars["--color-edge"] == "#71717a"
+        assert theme_vars["--color-edge-interactive"] == "#71717a"
 
-    theme_vars = _extract_css_vars(css, "@theme")
-    assert theme_vars["--color-edge"] == "#71717a"
-    assert theme_vars["--color-edge-interactive"] == "#71717a"
-
-    for bg in ("#09090b", "#0c0c0f", "#18181b", "#ffffff", "#f4f4f5"):
-        assert contrast_ratio(theme_vars["--color-edge"], bg) >= 3.0, (
-            f"--color-edge contrast on {bg} must be >= 3.0"
-        )
-        assert contrast_ratio(theme_vars["--color-edge-interactive"], bg) >= 3.0, (
-            f"--color-edge-interactive contrast on {bg} must be >= 3.0"
-        )
-
-    assert "overflow-x: clip;" in css
-    assert "min-width: 0;" in css
-    assert "max-width: 100%;" in css
-    assert "flex-wrap: wrap;" in css
-    assert "div:has(> table)" in css
-    assert "overflow-x: auto;" in css
-    assert ":not(pre) > code" in css
-    assert "overflow-wrap: anywhere;" in css
-    assert ":focus-visible" in css
-
-    layer_match = re.search(r"@layer\s+components\s*\{([\s\S]*)\}", css)
-    assert layer_match is not None, "SC 2.5.8 target rules must live inside @layer components"
-    layer_body = layer_match.group(1)
-    assert "min-height: 24px;" in layer_body
-    assert "min-width: 24px;" in layer_body
-    assert "[data-site-theme-copy]" in layer_body
-    assert "header a" in layer_body
-    assert "footer a" in layer_body
-
-
-def test_starlight_custom_css_dark_and_light_wcag_contrast() -> None:
-    css = (SITE_DIR / "src" / "styles" / "starlight-custom.css").read_text(encoding="utf-8")
-
-    # Dark tokens must not be declared on bare `:root`
-    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
-        selector = " ".join(match.group(1).split())
-        if "--sl-color-bg" in match.group(2):
-            assert re.fullmatch(r":root\s*,?", selector) is None, (
-                f"Bare :root selector must not hold Starlight dark tokens: {selector!r}"
+        for bg in ("#09090b", "#0c0c0f", "#18181b", "#ffffff", "#f4f4f5"):
+            assert contrast_ratio(theme_vars["--color-edge"], bg) >= 3.0, (
+                f"--color-edge contrast on {bg} must be >= 3.0"
+            )
+            assert contrast_ratio(theme_vars["--color-edge-interactive"], bg) >= 3.0, (
+                f"--color-edge-interactive contrast on {bg} must be >= 3.0"
             )
 
-    assert ":root:not([data-theme='light'])" in css
-    assert ":root:not([data-theme='light']) ::backdrop" in css
-    assert ":root[data-theme='light']" in css
-    assert "[data-theme='light'] ::backdrop" in css
+        assert "overflow-x: clip;" in css
+        assert "min-width: 0;" in css
+        assert "max-width: 100%;" in css
+        assert "flex-wrap: wrap;" in css
+        assert "div:has(> table)" in css
+        assert "overflow-x: auto;" in css
+        assert ":not(pre) > code" in css
+        assert "overflow-wrap: anywhere;" in css
+        assert ":focus-visible" in css
 
-    dark = _extract_css_vars(css, ":root:not([data-theme='light'])")
-    light = _extract_css_vars(css, ":root[data-theme='light']")
+        layer_match = re.search(r"@layer\s+components\s*\{([\s\S]*)\}", css)
+        assert layer_match is not None, "SC 2.5.8 target rules must live inside @layer components"
+        layer_body = layer_match.group(1)
+        assert "min-height: 24px;" in layer_body
+        assert "min-width: 24px;" in layer_body
+        assert "[data-site-theme-copy]" in layer_body
+        assert "header a" in layer_body
+        assert "footer a" in layer_body
 
-    # Dark mode contrast checks
-    for bg in (dark["--sl-color-bg"], dark["--sl-color-gray-6"]):
-        assert contrast_ratio(dark["--sl-color-white"], bg) >= 4.5
-        assert contrast_ratio(dark["--sl-color-text"], bg) >= 4.5
-        assert contrast_ratio(dark["--sl-color-text-accent"], bg) >= 4.5
-        assert contrast_ratio(dark["--sl-color-gray-3"], bg) >= 4.5
-        assert contrast_ratio(dark["--sl-color-hairline"], bg) >= 3.0
-        assert contrast_ratio(dark["--sl-color-hairline-light"], bg) >= 3.0
-    assert contrast_ratio(dark["--sl-color-text-invert"], dark["--sl-color-accent"]) >= 4.5
+    def test_starlight_custom_css_dark_and_light_wcag_contrast(self) -> None:
+        css = (SITE_DIR / "src" / "styles" / "starlight-custom.css").read_text(encoding="utf-8")
 
-    # Light mode contrast checks (WCAG 2.2 AA)
-    assert light["--sl-color-bg"] == "#ffffff"
-    assert light["--sl-color-gray-6"] == "#f4f4f5"
-    assert light["--sl-color-hairline"] == "#71717a"
-    for bg in ("#ffffff", "#f4f4f5"):
-        assert contrast_ratio(light["--sl-color-white"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-text"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-text-accent"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-accent"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-accent-high"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-gray-3"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-gray-2"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-gray-1"], bg) >= 4.5
-        assert contrast_ratio(light["--sl-color-hairline"], bg) >= 3.0
-        assert contrast_ratio(light["--sl-color-hairline-light"], bg) >= 3.0
-    assert contrast_ratio(light["--sl-color-text-invert"], light["--sl-color-accent"]) >= 4.5
-    assert contrast_ratio(light["--sl-color-text-accent"], light["--sl-color-accent-low"]) >= 4.5
+        # Dark tokens must not be declared on bare `:root`
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+            selector = " ".join(match.group(1).split())
+            if "--sl-color-bg" in match.group(2):
+                assert re.fullmatch(r":root\s*,?", selector) is None, (
+                    f"Bare :root selector must not hold Starlight dark tokens: {selector!r}"
+                )
 
+        assert ":root:not([data-theme='light'])" in css
+        assert ":root:not([data-theme='light']) ::backdrop" in css
+        assert ":root[data-theme='light']" in css
+        assert "[data-theme='light'] ::backdrop" in css
 
-def test_astro_config_and_component_wiring() -> None:
-    astro_cfg = (SITE_DIR / "astro.config.mjs").read_text(encoding="utf-8")
-    assert re.search(r"alt:\s*''", astro_cfg), "Starlight logo.alt must be empty string"
-    assert "replacesTitle: false" in astro_cfg
-    assert "focusableCodeBlocksPlugin" in astro_cfg
-    assert "Search: './src/components/Search.astro'" in astro_cfg
-    assert "MarkdownContent: './src/components/MarkdownContent.astro'" in astro_cfg
+        dark = _extract_css_vars(css, ":root:not([data-theme='light'])")
+        light = _extract_css_vars(css, ":root[data-theme='light']")
 
-    search_src = (SITE_DIR / "src" / "components" / "Search.astro").read_text(encoding="utf-8")
-    assert "import { Icon } from '@astrojs/starlight/components';" in search_src
-    assert re.search(r'<kbd[^>]*aria-hidden="true"', search_src)
-    assert "border: 1px solid var(--sl-color-hairline);" in search_src
+        # Dark mode contrast checks
+        for bg in (dark["--sl-color-bg"], dark["--sl-color-gray-6"]):
+            assert contrast_ratio(dark["--sl-color-white"], bg) >= 4.5
+            assert contrast_ratio(dark["--sl-color-text"], bg) >= 4.5
+            assert contrast_ratio(dark["--sl-color-text-accent"], bg) >= 4.5
+            assert contrast_ratio(dark["--sl-color-gray-3"], bg) >= 4.5
+            assert contrast_ratio(dark["--sl-color-hairline"], bg) >= 3.0
+            assert contrast_ratio(dark["--sl-color-hairline-light"], bg) >= 3.0
+        assert contrast_ratio(dark["--sl-color-text-invert"], dark["--sl-color-accent"]) >= 4.5
 
-    md_src = (SITE_DIR / "src" / "components" / "MarkdownContent.astro").read_text(encoding="utf-8")
-    assert "sl-table-scroll" in md_src
-    assert 'tabindex="0"' in md_src
-    assert 'role="region"' in md_src
-    assert "deduplicatePreRegionLabels" in md_src
+        # Light mode contrast checks (WCAG 2.2 AA)
+        assert light["--sl-color-bg"] == "#ffffff"
+        assert light["--sl-color-gray-6"] == "#f4f4f5"
+        assert light["--sl-color-hairline"] == "#71717a"
+        for bg in ("#ffffff", "#f4f4f5"):
+            assert contrast_ratio(light["--sl-color-white"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-text"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-text-accent"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-accent"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-accent-high"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-gray-3"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-gray-2"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-gray-1"], bg) >= 4.5
+            assert contrast_ratio(light["--sl-color-hairline"], bg) >= 3.0
+            assert contrast_ratio(light["--sl-color-hairline-light"], bg) >= 3.0
+        assert contrast_ratio(light["--sl-color-text-invert"], light["--sl-color-accent"]) >= 4.5
+        assert contrast_ratio(light["--sl-color-text-accent"], light["--sl-color-accent-low"]) >= 4.5
 
-    index_src = (SITE_DIR / "src" / "pages" / "index.astro").read_text(encoding="utf-8")
-    assert "ResizeObserver" in index_src
-    assert "data-a11y-scroll" in index_src
-    assert "role" in index_src
-    assert "tabindex" in index_src
+    def test_astro_config_and_component_wiring(self) -> None:
+        astro_cfg = (SITE_DIR / "astro.config.mjs").read_text(encoding="utf-8")
+        assert re.search(r"alt:\s*''", astro_cfg), "Starlight logo.alt must be empty string"
+        assert "replacesTitle: false" in astro_cfg
+        assert "focusableCodeBlocksPlugin" in astro_cfg
+        assert "Search: './src/components/Search.astro'" in astro_cfg
+        assert "MarkdownContent: './src/components/MarkdownContent.astro'" in astro_cfg
+
+        search_src = (SITE_DIR / "src" / "components" / "Search.astro").read_text(encoding="utf-8")
+        assert "import { Icon } from '@astrojs/starlight/components';" in search_src
+        assert re.search(r'<kbd[^>]*aria-hidden="true"', search_src)
+        assert "border: 1px solid var(--sl-color-hairline);" in search_src
+
+        md_src = (SITE_DIR / "src" / "components" / "MarkdownContent.astro").read_text(encoding="utf-8")
+        assert "sl-table-scroll" in md_src
+        assert 'tabindex="0"' in md_src
+        assert 'role="region"' in md_src
+        assert "deduplicatePreRegionLabels" in md_src
+
+        index_src = (SITE_DIR / "src" / "pages" / "index.astro").read_text(encoding="utf-8")
+        assert "ResizeObserver" in index_src
+        assert "data-a11y-scroll" in index_src
+        assert "role" in index_src
+        assert "tabindex" in index_src
 
 
 class _DocInspector(HTMLParser):
@@ -217,66 +214,66 @@ def _parse_html(path: Path) -> _DocInspector:
     return parser
 
 
-@pytest.mark.skipif(not DIST_DIR.is_dir(), reason="site/dist not built")
-def test_built_landing_page_a11y() -> None:
-    index_html = DIST_DIR / "index.html"
-    assert index_html.is_file()
-    doc = _parse_html(index_html)
+class BuiltSiteA11yTest(unittest.TestCase):
+    @unittest.skipUnless(DIST_DIR.is_dir(), "site/dist not built")
+    def test_built_landing_page_a11y(self) -> None:
+        index_html = DIST_DIR / "index.html"
+        assert index_html.is_file()
+        doc = _parse_html(index_html)
 
-    assert doc.badge_spans, "Expected header logoBadge span"
-    assert doc.badge_spans[0].get("aria-hidden") == "true"
-    assert len(doc.copy_buttons) >= 1, "Expected site-theme v2.4.x copy buttons"
-    assert any("handbook/" in a.get("href", "") for a in doc.links), "Expected handbook nav link"
+        assert doc.badge_spans, "Expected header logoBadge span"
+        assert doc.badge_spans[0].get("aria-hidden") == "true"
+        assert len(doc.copy_buttons) >= 1, "Expected site-theme v2.4.x copy buttons"
+        assert any("handbook/" in a.get("href", "") for a in doc.links), "Expected handbook nav link"
 
+    @unittest.skipUnless(DIST_DIR.is_dir(), "site/dist not built")
+    def test_built_handbook_pages_a11y(self) -> None:
+        pages = sorted((DIST_DIR / "handbook").rglob("index.html"))
+        assert pages, "Expected built Starlight handbook pages"
 
-@pytest.mark.skipif(not DIST_DIR.is_dir(), reason="site/dist not built")
-def test_built_handbook_pages_a11y() -> None:
-    pages = sorted((DIST_DIR / "handbook").rglob("index.html"))
-    assert pages, "Expected built Starlight handbook pages"
+        total_tables = 0
+        total_pres = 0
 
-    total_tables = 0
-    total_pres = 0
+        for page in pages:
+            doc = _parse_html(page)
 
-    for page in pages:
-        doc = _parse_html(page)
+            logo_imgs = [img for img in doc.imgs if "logo" in img.get("src", "")]
+            assert logo_imgs, f"{page}: expected Starlight logo img"
+            for img in logo_imgs:
+                assert img.get("alt") == "", f"{page}: logo img alt must be empty string"
 
-        logo_imgs = [img for img in doc.imgs if "logo" in img.get("src", "")]
-        assert logo_imgs, f"{page}: expected Starlight logo img"
-        for img in logo_imgs:
-            assert img.get("alt") == "", f"{page}: logo img alt must be empty string"
+            # Outer search shortcut kbd wrapper must be aria-hidden="true"
+            search_kbds = [k for k in doc.kbds if "md:sl-flex" in k.get("class", "")]
+            assert search_kbds, f"{page}: expected Starlight search <kbd> shortcut"
+            for k in search_kbds:
+                assert k.get("aria-hidden") == "true", f"{page}: search <kbd> must be aria-hidden"
 
-        # Outer search shortcut kbd wrapper must be aria-hidden="true"
-        search_kbds = [k for k in doc.kbds if "md:sl-flex" in k.get("class", "")]
-        assert search_kbds, f"{page}: expected Starlight search <kbd> shortcut"
-        for k in search_kbds:
-            assert k.get("aria-hidden") == "true", f"{page}: search <kbd> must be aria-hidden"
+            # Every rendered table must be wrapped in a focusable scroll region with unique aria-label
+            table_labels: list[str] = []
+            for parent in doc.tables_parents:
+                assert parent is not None, f"{page}: table missing wrapper"
+                assert "sl-table-scroll" in parent.get("class", ""), f"{page}: table missing sl-table-scroll wrapper"
+                assert parent.get("tabindex") == "0", f"{page}: table wrapper missing tabindex=0"
+                assert parent.get("role") == "region", f"{page}: table wrapper missing role=region"
+                label = parent.get("aria-label", "").strip()
+                assert label, f"{page}: table wrapper missing aria-label"
+                table_labels.append(label)
+            assert len(table_labels) == len(set(table_labels)), (
+                f"{page}: duplicate table region aria-labels: {table_labels}"
+            )
+            total_tables += len(table_labels)
 
-        # Every rendered table must be wrapped in a focusable scroll region with unique aria-label
-        table_labels: list[str] = []
-        for parent in doc.tables_parents:
-            assert parent is not None, f"{page}: table missing wrapper"
-            assert "sl-table-scroll" in parent.get("class", ""), f"{page}: table missing sl-table-scroll wrapper"
-            assert parent.get("tabindex") == "0", f"{page}: table wrapper missing tabindex=0"
-            assert parent.get("role") == "region", f"{page}: table wrapper missing role=region"
-            label = parent.get("aria-label", "").strip()
-            assert label, f"{page}: table wrapper missing aria-label"
-            table_labels.append(label)
-        assert len(table_labels) == len(set(table_labels)), (
-            f"{page}: duplicate table region aria-labels: {table_labels}"
-        )
-        total_tables += len(table_labels)
+            # Every <pre role="region"> must have tabindex="0" and page-unique aria-label
+            pre_labels: list[str] = []
+            for pre in doc.pre_regions:
+                assert pre.get("tabindex") == "0", f"{page}: <pre role=region> missing tabindex=0"
+                label = pre.get("aria-label", "").strip()
+                assert label, f"{page}: <pre role=region> missing aria-label"
+                pre_labels.append(label)
+            assert len(pre_labels) == len(set(pre_labels)), (
+                f"{page}: duplicate <pre role=region> aria-labels: {pre_labels}"
+            )
+            total_pres += len(pre_labels)
 
-        # Every <pre role="region"> must have tabindex="0" and page-unique aria-label
-        pre_labels: list[str] = []
-        for pre in doc.pre_regions:
-            assert pre.get("tabindex") == "0", f"{page}: <pre role=region> missing tabindex=0"
-            label = pre.get("aria-label", "").strip()
-            assert label, f"{page}: <pre role=region> missing aria-label"
-            pre_labels.append(label)
-        assert len(pre_labels) == len(set(pre_labels)), (
-            f"{page}: duplicate <pre role=region> aria-labels: {pre_labels}"
-        )
-        total_pres += len(pre_labels)
-
-    assert total_tables > 0, "Expected at least one rendered handbook table"
-    assert total_pres > 0, "Expected at least one rendered handbook code block"
+        assert total_tables > 0, "Expected at least one rendered handbook table"
+        assert total_pres > 0, "Expected at least one rendered handbook code block"
