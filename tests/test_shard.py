@@ -382,6 +382,53 @@ class ShardTest(unittest.TestCase):
             self.assertEqual(by_id["shard_01"]["status"], "interrupted")
             self.assertTrue(by_id["shard_01"]["session_stopped_confirmed"])
 
+    def test_run_shards_exception_reads_outcome_json_and_handles_future_result_error(self):
+        from concurrent.futures import Future
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+            out = Path(td) / "exc_outcome"
+
+            def _boom_with_outcomes(_spec, shard_out, **kw):
+                p = Path(shard_out)
+                p.mkdir(parents=True, exist_ok=True)
+                if p.name == "shard_00":
+                    (p / "outcome.json").write_text(
+                        json.dumps({"spend_ccu": 0.4, "session_stopped_confirmed": True}),
+                        encoding="utf-8",
+                    )
+                    raise RuntimeError("boom after valid outcome")
+                (p / "outcome.json").write_text("{corrupt", encoding="utf-8")
+                (p / "session_open.json").write_text('{"session":"s1"}', encoding="utf-8")
+                raise RuntimeError("boom after corrupt outcome")
+
+            with mock.patch("colab_runner.shard.launch_window", side_effect=_boom_with_outcomes):
+                summary = run_shards(
+                    spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            by_id = {r["shard_id"]: r for r in summary["shards"]}
+            self.assertEqual(by_id["shard_00"]["spend_ccu"], 0.4)
+            self.assertTrue(by_id["shard_00"]["session_stopped_confirmed"])
+            self.assertEqual(by_id["shard_01"]["spend_ccu"], 0.0)
+            self.assertFalse(by_id["shard_01"]["session_stopped_confirmed"])
+
+            # fut.result() raising unexpectedly is still captured in shard_summary.json
+            bad_fut = Future()
+            bad_fut.set_exception(RuntimeError("future result exploded"))
+            out2 = Path(td) / "fut_exc"
+            with mock.patch("colab_runner.shard.ThreadPoolExecutor") as mock_pool, \
+                    mock.patch("colab_runner.shard.as_completed", side_effect=lambda futs: list(futs)):
+                mock_pool.return_value.__enter__.return_value.submit.return_value = bad_fut
+                s2 = run_shards(
+                    spec, out2, shards=1, workers=1, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            self.assertEqual(s2["failed"], 1)
+            self.assertEqual(s2["shards"][0]["status"], "error")
+            self.assertIn("future result exploded", s2["shards"][0]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
