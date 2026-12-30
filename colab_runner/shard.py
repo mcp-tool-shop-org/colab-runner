@@ -9,6 +9,8 @@ confirmed-stop guarantee intact.
 from __future__ import annotations
 
 import json
+import signal
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -19,7 +21,7 @@ from colab_runner.colab_cli import Colab, cli_from_env, scrub
 from colab_runner.errors import Refused
 from colab_runner.launcher import launch_window
 from colab_runner.manifest import WindowSpec
-from colab_runner.runner import require_number, write_json_atomic
+from colab_runner.runner import RunInterrupted, require_number, write_json_atomic
 
 MAX_SHARDS = 1000
 
@@ -285,6 +287,7 @@ def run_shards(
     colab_factory: Optional[Callable[[], Colab]] = None,
     log: Callable[[str], None] = lambda _m: None,
     trace: Callable[[str], None] = lambda _m: None,
+    stop_event: Optional[threading.Event] = None,
 ) -> dict[str, Any]:
     """Plan and run `shards` horizontal Colab windows in parallel across up to `workers` VMs (e.g. 2x T4)."""
     if merge_output is not None:
@@ -307,10 +310,55 @@ def run_shards(
     eff_state_dir.mkdir(parents=True, exist_ok=True)
 
     caller_env = list(extra_env or [])
+    eff_stop = stop_event if stop_event is not None else threading.Event()
+    sig_state: dict[str, Optional[int]] = {"signum": None}
+    old_handlers: dict[Any, Any] = {}
+
+    def _on_signal(signum, _frame) -> None:
+        if sig_state["signum"] is None:
+            sig_state["signum"] = signum
+        eff_stop.set()
+
+    def _record_from_exception(entry: dict[str, Any], shard_out: Path, *, status: str, exit_code: int, err: str) -> dict[str, Any]:
+        spend_ccu = 0.0
+        outcome_file = shard_out / "outcome.json"
+        if outcome_file.is_file():
+            try:
+                rec = json.loads(outcome_file.read_text(encoding="utf-8"))
+                spend_ccu = float(rec.get("spend_ccu") or 0.0)
+                stopped_ok = bool(rec.get("session_stopped_confirmed"))
+            except (OSError, ValueError):
+                stopped_ok = not (shard_out / "session_open.json").is_file() and not (shard_out / "stop_pending.json").is_file()
+        else:
+            stopped_ok = not (shard_out / "session_open.json").is_file() and not (shard_out / "stop_pending.json").is_file()
+        return {
+            "shard_id": str(entry["shard_id"]),
+            "shard_index": entry["shard_index"],
+            "status": status,
+            "resumed": False,
+            "spend_ccu": spend_ccu,
+            "session_stopped_confirmed": stopped_ok,
+            "exit_code": exit_code,
+            "error": err,
+            "out_dir": str(shard_out),
+        }
 
     def _run_one(entry: dict[str, Any]) -> dict[str, Any]:
         shard_id = str(entry["shard_id"])
         shard_out = Path(entry["out_dir"])
+
+        if eff_stop.is_set():
+            return {
+                "shard_id": shard_id,
+                "shard_index": entry["shard_index"],
+                "status": "interrupted",
+                "resumed": False,
+                "spend_ccu": 0.0,
+                "session_stopped_confirmed": True,
+                "exit_code": 130,
+                "error": "interrupted before launch",
+                "out_dir": str(shard_out),
+            }
 
         if resume and not dry:
             prev = _shard_already_done(shard_out)
@@ -350,6 +398,7 @@ def run_shards(
                 colab=client,
                 log=log,
                 trace=trace,
+                stop_event=eff_stop,
             )
             if dry:
                 return {
@@ -384,13 +433,43 @@ def run_shards(
                 "error": "%s: %s" % (exc.code, exc.message),
                 "out_dir": str(shard_out),
             }
+        except (RunInterrupted, KeyboardInterrupt) as exc:
+            eff_stop.set()
+            return _record_from_exception(
+                entry, shard_out, status="interrupted", exit_code=130,
+                err="%s: %s" % (type(exc).__name__, scrub(str(exc))),
+            )
+        except Exception as exc:
+            return _record_from_exception(
+                entry, shard_out, status="error", exit_code=2,
+                err="%s: %s" % (type(exc).__name__, scrub(str(exc))),
+            )
 
     results: list[dict[str, Any]] = []
     max_workers = max(1, int(plan["workers"]))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futs = [pool.submit(_run_one, entry) for entry in plan["shards"]]
-        for fut in as_completed(futs):
-            results.append(fut.result())
+    if threading.current_thread() is threading.main_thread():
+        sigs = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGHUP"):
+            sigs.append(signal.SIGHUP)
+        for s in sigs:
+            old_handlers[s] = signal.signal(s, _on_signal)
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futs = {pool.submit(_run_one, entry): entry for entry in plan["shards"]}
+            for fut in as_completed(futs):
+                entry = futs[fut]
+                try:
+                    results.append(fut.result())
+                except Exception as exc:
+                    results.append(
+                        _record_from_exception(
+                            entry, Path(entry["out_dir"]), status="error", exit_code=2,
+                            err="%s: %s" % (type(exc).__name__, scrub(str(exc))),
+                        )
+                    )
+    finally:
+        for s, prev in old_handlers.items():
+            signal.signal(s, prev)
 
     results.sort(key=lambda r: int(r["shard_index"]))
     done_count = sum(1 for r in results if r["status"] in ("done", "dry_run"))
@@ -416,8 +495,10 @@ def run_shards(
         "resumed_count": resumed_count,
         "spend_ccu_total": spend_total,
         "all_stopped_confirmed": all_stopped,
+        "interrupted": bool(eff_stop.is_set()),
+        "interrupted_signal": sig_state["signum"],
         "merged": merged_info,
-        "exit_code": 0 if all_ok else 2,
+        "exit_code": 0 if all_ok else (130 if eff_stop.is_set() and all_stopped else 2),
         "shards": results,
     }
     write_json_atomic(out_root / "shard_summary.json", summary)

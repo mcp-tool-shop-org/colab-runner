@@ -1568,6 +1568,7 @@ def launch_window(
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = lambda s: None,
     trace: Callable[[str], None] = lambda s: None,
+    stop_event: Optional[threading.Event] = None,
 ) -> dict[str, Any]:
     """Validate, stage, plan (`--dry`), or execute (`--local-cpu` / live) one Colab window end-to-end."""
     _refuse_native_windows()
@@ -1725,7 +1726,7 @@ def launch_window(
 
     runner = runner_cls(
         client, eff_session, out_path, job=spec.job, content=vm_content, poll_s=spec.poll_s,
-        pre_opened=True, clock=clock, sleep=sleep, log=log, trace=trace,
+        pre_opened=True, clock=clock, sleep=sleep, log=log, trace=trace, stop_event=stop_event,
     )
     lock_path = _default_open_lock_path(open_lock)
     t_open_monotonic: Optional[float] = None
@@ -1815,6 +1816,8 @@ def launch_window(
 
     with _open_phase_signals() as sig_state:
         try:
+            if stop_event is not None and stop_event.is_set():
+                raise _OpenInterrupted(signal.SIGTERM)
             with _open_lock(lock_path, clock=clock, sleep=sleep):
                 lock_held = True
                 try:

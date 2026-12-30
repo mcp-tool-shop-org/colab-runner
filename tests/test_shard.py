@@ -263,6 +263,172 @@ class ShardTest(unittest.TestCase):
                 merge_shard_outputs(plan_dir, "bad.json", allow_partial=True)
             self.assertEqual(c7.exception.code, "SHARD_INPUT_INVALID")
 
+    def test_run_shards_records_unexpected_worker_exception_and_writes_summary(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+            out = Path(td) / "err_shards"
+
+            def _fake_launch(_spec, shard_out, **kw):
+                if Path(shard_out).name == "shard_00":
+                    raise RuntimeError("worker exploded")
+                return {
+                    "status": "done",
+                    "spend_ccu": 0.25,
+                    "session_stopped_confirmed": True,
+                    "exit_code": 0,
+                }
+
+            with mock.patch("colab_runner.shard.launch_window", side_effect=_fake_launch):
+                summary = run_shards(
+                    spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+
+            self.assertTrue((out / "shard_summary.json").is_file())
+            self.assertEqual(summary["shards_total"], 2)
+            self.assertEqual(summary["done"], 1)
+            self.assertEqual(summary["failed"], 1)
+            self.assertEqual(summary["spend_ccu_total"], 0.25)
+            self.assertTrue(summary["all_stopped_confirmed"])
+            self.assertEqual(summary["exit_code"], 2)
+            by_id = {r["shard_id"]: r for r in summary["shards"]}
+            self.assertEqual(by_id["shard_00"]["status"], "error")
+            self.assertIn("RuntimeError: worker exploded", by_id["shard_00"]["error"])
+            self.assertEqual(by_id["shard_01"]["status"], "done")
+
+    def test_run_shards_signal_stop_event_cancels_remaining_and_restores_handlers(self):
+        import signal
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+
+            # Pre-set stop_event prevents launching any shard VMs
+            stop_ev = threading.Event()
+            stop_ev.set()
+            calls = []
+            out = Path(td) / "int_preset"
+            with mock.patch("colab_runner.shard.launch_window", side_effect=lambda *a, **k: calls.append(a)):
+                summary = run_shards(
+                    spec, out, shards=2, workers=1, card="T4", cap=4.0, max_rate=1.5,
+                    local_cpu=True, stop_event=stop_ev,
+                )
+            self.assertEqual(calls, [])
+            self.assertTrue(summary["interrupted"])
+            self.assertEqual(summary["done"], 0)
+            self.assertEqual(summary["failed"], 2)
+            self.assertEqual(summary["exit_code"], 130)
+            self.assertTrue(all(r["status"] == "interrupted" for r in summary["shards"]))
+
+            # SIGTERM delivered while shard_00 runs stops shard_01 from launching & restores handler
+            prev_term = signal.getsignal(signal.SIGTERM)
+            launched = []
+
+            def _trigger_term(_spec, shard_out, **kw):
+                launched.append(Path(shard_out).name)
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                return {
+                    "status": "interrupted",
+                    "spend_ccu": 0.1,
+                    "session_stopped_confirmed": True,
+                    "exit_code": 2,
+                }
+
+            out2 = Path(td) / "int_sig"
+            with mock.patch("colab_runner.shard.launch_window", side_effect=_trigger_term):
+                s2 = run_shards(
+                    spec, out2, shards=2, workers=1, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            self.assertEqual(signal.getsignal(signal.SIGTERM), prev_term)
+            self.assertEqual(launched, ["shard_00"])
+            self.assertTrue(s2["interrupted"])
+            self.assertEqual(s2["interrupted_signal"], signal.SIGTERM)
+            self.assertEqual(s2["exit_code"], 130)
+
+    def test_run_shards_catches_run_interrupted_and_tracks_unconfirmed_stop(self):
+        import signal
+        from unittest import mock
+
+        from colab_runner.runner import RunInterrupted
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+            out = Path(td) / "int_unconfirmed"
+
+            def _raise_int(_spec, shard_out, **kw):
+                p = Path(shard_out)
+                p.mkdir(parents=True, exist_ok=True)
+                (p / "session_open.json").write_text('{"session":"s1"}', encoding="utf-8")
+                raise RunInterrupted(signal.SIGTERM)
+
+            with mock.patch("colab_runner.shard.launch_window", side_effect=_raise_int):
+                summary = run_shards(
+                    spec, out, shards=2, workers=1, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            self.assertTrue(summary["interrupted"])
+            self.assertFalse(summary["all_stopped_confirmed"])
+            self.assertEqual(summary["exit_code"], 2)
+            by_id = {r["shard_id"]: r for r in summary["shards"]}
+            self.assertEqual(by_id["shard_00"]["status"], "interrupted")
+            self.assertFalse(by_id["shard_00"]["session_stopped_confirmed"])
+            self.assertEqual(by_id["shard_01"]["status"], "interrupted")
+            self.assertTrue(by_id["shard_01"]["session_stopped_confirmed"])
+
+    def test_run_shards_exception_reads_outcome_json_and_handles_future_result_error(self):
+        from concurrent.futures import Future
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+            out = Path(td) / "exc_outcome"
+
+            def _boom_with_outcomes(_spec, shard_out, **kw):
+                p = Path(shard_out)
+                p.mkdir(parents=True, exist_ok=True)
+                if p.name == "shard_00":
+                    (p / "outcome.json").write_text(
+                        json.dumps({"spend_ccu": 0.4, "session_stopped_confirmed": True}),
+                        encoding="utf-8",
+                    )
+                    raise RuntimeError("boom after valid outcome")
+                (p / "outcome.json").write_text("{corrupt", encoding="utf-8")
+                (p / "session_open.json").write_text('{"session":"s1"}', encoding="utf-8")
+                raise RuntimeError("boom after corrupt outcome")
+
+            with mock.patch("colab_runner.shard.launch_window", side_effect=_boom_with_outcomes):
+                summary = run_shards(
+                    spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            by_id = {r["shard_id"]: r for r in summary["shards"]}
+            self.assertEqual(by_id["shard_00"]["spend_ccu"], 0.4)
+            self.assertTrue(by_id["shard_00"]["session_stopped_confirmed"])
+            self.assertEqual(by_id["shard_01"]["spend_ccu"], 0.0)
+            self.assertFalse(by_id["shard_01"]["session_stopped_confirmed"])
+
+            # fut.result() raising unexpectedly is still captured in shard_summary.json
+            bad_fut = Future()
+            bad_fut.set_exception(RuntimeError("future result exploded"))
+            out2 = Path(td) / "fut_exc"
+            with mock.patch("colab_runner.shard.ThreadPoolExecutor") as mock_pool, \
+                    mock.patch("colab_runner.shard.as_completed", side_effect=lambda futs: list(futs)):
+                mock_pool.return_value.__enter__.return_value.submit.return_value = bad_fut
+                s2 = run_shards(
+                    spec, out2, shards=1, workers=1, card="T4", cap=4.0, max_rate=1.5, local_cpu=True,
+                )
+            self.assertEqual(s2["failed"], 1)
+            self.assertEqual(s2["shards"][0]["status"], "error")
+            self.assertIn("future result exploded", s2["shards"][0]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
