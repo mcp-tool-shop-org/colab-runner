@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.2] - 2026-12-29
+
+- **Shard & queue signal/error coordination (`#50`):** Coordinated `SIGINT`/`SIGTERM` shutdown and error accounting across `colab_runner/shard.py`, `colab_runner/queue.py`, `colab_runner/launcher.py`, and `colab_runner/runner.py` so interrupted runs stop cleanly without leaking or launching additional VMs (`>= 99%` patch coverage).
+
 ## [0.4.1] - 2026-12-29
 
 - **Security & path validation (`#48`).** Added strict `_validate_download_paths` and `_is_safe_tar_part_path` guards against unsafe `CR_TAR_PART` and download paths.
