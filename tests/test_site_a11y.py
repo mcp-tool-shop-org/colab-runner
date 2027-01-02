@@ -176,6 +176,12 @@ class SiteA11yTest(unittest.TestCase):
         assert placeholder_rule is not None, "Search.astro must override .pagefind-ui__search-input::placeholder"
         assert "color: var(--sl-color-gray-3);" in placeholder_rule.group(1)
         assert "opacity: 1;" in placeholder_rule.group(1)
+        assert 'role="status"' in search_src
+        assert 'aria-live="polite"' in search_src
+        assert 'aria-atomic="true"' in search_src
+        assert "data-search-status" in search_src
+        assert "MutationObserver" in search_src
+        assert ".pagefind-ui__message" in search_src
 
         md_src = (SITE_DIR / "src" / "components" / "MarkdownContent.astro").read_text(encoding="utf-8")
         assert "sl-table-scroll" in md_src
@@ -243,6 +249,7 @@ class _DocInspector(HTMLParser):
         self.badge_spans: list[dict[str, str]] = []
         self.copy_buttons: list[dict[str, str]] = []
         self.links: list[dict[str, str]] = []
+        self.search_status_regions: list[dict[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k: ("" if v is None else v) for k, v in attrs}
@@ -262,6 +269,8 @@ class _DocInspector(HTMLParser):
             self.copy_buttons.append(attr_map)
         elif tag == "a":
             self.links.append(attr_map)
+        elif tag == "div" and "data-search-status" in attr_map:
+            self.search_status_regions.append(attr_map)
 
         if tag not in {"img", "meta", "link", "br", "hr", "input", "source"}:
             self.stack.append((tag, attr_map))
@@ -332,6 +341,13 @@ class BuiltSiteA11yTest(unittest.TestCase):
             assert search_kbds, f"{page}: expected Starlight search <kbd> shortcut"
             for k in search_kbds:
                 assert k.get("aria-hidden") == "true", f"{page}: search <kbd> must be aria-hidden"
+
+            # Search modal must expose a polite status live region for dynamic Pagefind counts (WCAG 2.2 SC 4.1.3)
+            assert doc.search_status_regions, f"{page}: expected Starlight search status live region"
+            for region in doc.search_status_regions:
+                assert region.get("role") == "status", f"{page}: search status region must have role=status"
+                assert region.get("aria-live") == "polite", f"{page}: search status region must have aria-live=polite"
+                assert region.get("aria-atomic") == "true", f"{page}: search status region must have aria-atomic=true"
 
             # Every rendered table must be wrapped in a focusable scroll region with unique aria-label
             table_labels: list[str] = []
