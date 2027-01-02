@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SITE_DIR = REPO_ROOT / "site"
 DIST_DIR = SITE_DIR / "dist"
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+REQUIRE_SITE_DIST_ENV = "COLAB_RUNNER_REQUIRE_SITE_DIST"
 
 
 def _hex_to_rgb(color: str) -> tuple[float, float, float]:
@@ -166,6 +170,29 @@ class SiteA11yTest(unittest.TestCase):
         assert "role" in index_src
         assert "tabindex" in index_src
 
+    def test_ci_builds_site_before_running_html_a11y_tests(self) -> None:
+        ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+
+        setup_node_pos = ci_text.find("uses: actions/setup-node@")
+        site_build_pos = ci_text.find("- name: Site build")
+        verify_pos = ci_text.find("- name: Verify (lint, tests, smoke)")
+        coverage_pos = ci_text.find("- name: Coverage (floor 90)")
+
+        assert setup_node_pos != -1, "ci.yml must configure Node before building site/"
+        assert site_build_pos != -1, "ci.yml must define a Site build step"
+        assert verify_pos != -1, "ci.yml must define a Verify step"
+        assert coverage_pos != -1, "ci.yml must define a Coverage step"
+        assert setup_node_pos < site_build_pos < verify_pos < coverage_pos, (
+            "ci.yml must run setup-node and Site build before Verify and Coverage "
+            "so BuiltSiteA11yTest executes against real built HTML"
+        )
+        assert REQUIRE_SITE_DIST_ENV in ci_text[verify_pos:coverage_pos], (
+            f"ci.yml Verify step must set {REQUIRE_SITE_DIST_ENV} so missing site/dist fails closed"
+        )
+        assert REQUIRE_SITE_DIST_ENV in ci_text[coverage_pos:], (
+            f"ci.yml Coverage step must set {REQUIRE_SITE_DIST_ENV} so missing site/dist fails closed"
+        )
+
 
 class _DocInspector(HTMLParser):
     def __init__(self) -> None:
@@ -215,9 +242,29 @@ def _parse_html(path: Path) -> _DocInspector:
 
 
 class BuiltSiteA11yTest(unittest.TestCase):
-    @unittest.skipUnless(DIST_DIR.is_dir(), "site/dist not built")
+    def _require_dist_dir(self) -> Path:
+        if not DIST_DIR.is_dir():
+            if os.environ.get(REQUIRE_SITE_DIST_ENV) == "1":
+                self.fail(
+                    f"Expected built docs site at {DIST_DIR} when "
+                    f"{REQUIRE_SITE_DIST_ENV}=1; run `npm run build` in site/ before tests."
+                )
+            self.skipTest("site/dist not built")
+        return DIST_DIR
+
+    def test_missing_dist_fails_closed_when_required(self) -> None:
+        missing = SITE_DIR / "__nonexistent_dist_for_test__"
+        with mock.patch(f"{__name__}.DIST_DIR", missing):
+            with mock.patch.dict(os.environ, {REQUIRE_SITE_DIST_ENV: "1"}, clear=False):
+                with self.assertRaises(AssertionError):
+                    self._require_dist_dir()
+            with mock.patch.dict(os.environ, {REQUIRE_SITE_DIST_ENV: ""}, clear=False):
+                with self.assertRaises(unittest.SkipTest):
+                    self._require_dist_dir()
+
     def test_built_landing_page_a11y(self) -> None:
-        index_html = DIST_DIR / "index.html"
+        dist_dir = self._require_dist_dir()
+        index_html = dist_dir / "index.html"
         assert index_html.is_file()
         doc = _parse_html(index_html)
 
@@ -226,9 +273,9 @@ class BuiltSiteA11yTest(unittest.TestCase):
         assert len(doc.copy_buttons) >= 1, "Expected site-theme v2.4.x copy buttons"
         assert any("handbook/" in a.get("href", "") for a in doc.links), "Expected handbook nav link"
 
-    @unittest.skipUnless(DIST_DIR.is_dir(), "site/dist not built")
     def test_built_handbook_pages_a11y(self) -> None:
-        pages = sorted((DIST_DIR / "handbook").rglob("index.html"))
+        dist_dir = self._require_dist_dir()
+        pages = sorted((dist_dir / "handbook").rglob("index.html"))
         assert pages, "Expected built Starlight handbook pages"
 
         total_tables = 0
