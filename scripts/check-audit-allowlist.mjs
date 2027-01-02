@@ -191,19 +191,6 @@ if (unresolved.size > 0) {
   process.exit(1);
 }
 
-if (flagged.size === 0) {
-  if (npmAuditExitCode === 0) {
-    console.log('npm audit: no high/critical advisories.');
-    process.exit(0);
-  }
-  console.error(
-    `npm audit exited ${npmAuditExitCode} (non-zero) but no high/critical advisory objects were found in its JSON.`
-  );
-  console.error('Failing closed rather than silently passing an unrecognized failure mode.');
-  console.error(auditReportRaw.slice(0, 2000));
-  process.exit(npmAuditExitCode || 1);
-}
-
 let allowlist = { exceptions: [] };
 if (existsSync(allowlistPath)) {
   try {
@@ -222,8 +209,13 @@ if (!isObject(allowlist) || !Array.isArray(allowlist.exceptions ?? [])) {
 const today = new Date().toISOString().slice(0, 10); // UTC YYYY-MM-DD
 const validExceptions = new Map(); // id -> entry
 const expiredExceptions = new Map(); // id -> expiresOn
+const invalidExceptions = [];
 for (const exception of allowlist.exceptions ?? []) {
-  if (typeof exception?.id !== 'string' && typeof exception?.id !== 'number') continue;
+  if (typeof exception?.id !== 'string' && typeof exception?.id !== 'number') {
+    console.error(`An exception in ${allowlistPath} lacks a valid id; it does not apply.`);
+    invalidExceptions.push('(missing id)');
+    continue;
+  }
   const fieldsOk =
     typeof exception.package === 'string' &&
     typeof exception.range === 'string' &&
@@ -234,6 +226,7 @@ for (const exception of allowlist.exceptions ?? []) {
     DATE_RE.test(exception.expiresOn);
   if (!fieldsOk) {
     console.error(`Exception ${exception.id} in ${allowlistPath} lacks package, range, addedOn or expiresOn (YYYY-MM-DD); it does not apply.`);
+    invalidExceptions.push(String(exception.id));
     continue;
   }
   if (exception.expiresOn >= today) {
@@ -241,6 +234,32 @@ for (const exception of allowlist.exceptions ?? []) {
   } else {
     expiredExceptions.set(String(exception.id), exception.expiresOn);
   }
+}
+
+function failOnStaleOrInvalidAllowlist() {
+  if (expiredExceptions.size === 0 && invalidExceptions.length === 0) return;
+  if (expiredExceptions.size > 0) {
+    const details = [...expiredExceptions.entries()].map(([id, exp]) => `${id} (expired ${exp})`).join(', ');
+    console.error(`::error::${allowlistPath} contains expired audit exception(s): ${details}. Remove expired entries.`);
+  }
+  if (invalidExceptions.length > 0) {
+    console.error(`::error::${allowlistPath} contains malformed audit exception(s): ${invalidExceptions.join(', ')}.`);
+  }
+  process.exit(1);
+}
+
+if (flagged.size === 0) {
+  if (npmAuditExitCode === 0) {
+    failOnStaleOrInvalidAllowlist();
+    console.log('npm audit: no high/critical advisories.');
+    process.exit(0);
+  }
+  console.error(
+    `npm audit exited ${npmAuditExitCode} (non-zero) but no high/critical advisory objects were found in its JSON.`
+  );
+  console.error('Failing closed rather than silently passing an unrecognized failure mode.');
+  console.error(auditReportRaw.slice(0, 2000));
+  process.exit(npmAuditExitCode || 1);
 }
 
 const uncovered = [];
@@ -291,6 +310,8 @@ if (uncovered.length > 0) {
   console.error('dependency instead. An expired exception is treated the same as no exception at all.');
   process.exit(1);
 }
+
+failOnStaleOrInvalidAllowlist();
 
 console.log('npm audit: all flagged advisories are covered by reviewed, non-expired exceptions — passing.');
 process.exit(0);

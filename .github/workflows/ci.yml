@@ -11,6 +11,7 @@ on:
       - "requirements/**"
       - "verify.sh"
       - "pyproject.toml"
+      - "uv.lock"
       - "codecov.yml"
       - "site/**"
       - "scripts/**"
