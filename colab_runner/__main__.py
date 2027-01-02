@@ -254,7 +254,7 @@ def run_command(argv: list[str]) -> int:
         )
     except Refused as exc:
         return _refused(exc)
-    except (Exception, KeyboardInterrupt) as exc:  # the run has stopped its session already (or left the marker)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — top-level CLI error boundary; session already stopped or marker left
         exit_code = _error("RUN_ERROR", exc, args.level)
         if (Path(args.out_dir) / "session_open.json").is_file():  # the run's stop was not confirmed
             _err("hint: %s" % lookup("STOP_NOT_CONFIRMED").hint)
@@ -366,7 +366,7 @@ def launch_command(argv: list[str]) -> int:
         if (out_dir / "session_open.json").is_file():
             _err("hint: %s" % lookup("STOP_NOT_CONFIRMED").hint)
         return EXIT_RUNTIME
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — top-level CLI error boundary
         exit_code = _error("LAUNCH_ERROR", exc, args.level)
         if (out_dir / "session_open.json").is_file():
             _err("hint: %s" % lookup("STOP_NOT_CONFIRMED").hint)
@@ -441,14 +441,18 @@ def stop_command(argv: list[str]) -> int:
         except OSError:
             marker_mtime = None
         client = cli_from_env()
-        verify_fn = (
-            (lambda: verify_pending_stop(out_dir, client, session, pending, saved_open))
-            if (pending or {}).get("reason") == "tpu_open_timeout_unknown" else None
-        )
+        verify_fn: Optional[Callable[[], bool]] = None
+        if pending is not None and pending.get("reason") == "tpu_open_timeout_unknown":
+            pending_doc = pending
+
+            def _verify_tpu_stop() -> bool:
+                return verify_pending_stop(out_dir, client, session, pending_doc, saved_open)
+
+            verify_fn = _verify_tpu_stop
         ok = Runner(client, session, out_dir, log=_log_for(args.level)).stop_session(verify=verify_fn)
     except Refused as exc:
         return _refused(exc)
-    except (Exception, KeyboardInterrupt) as exc:
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — top-level CLI error boundary
         return _error("STOP_ERROR", exc, args.level)
     if ok:
         reconcile_stopped_outcome(out_dir, client, session, marker_mtime=marker_mtime)
@@ -516,7 +520,7 @@ def queue_command(argv: list[str]) -> int:
         )
     except Refused as exc:
         return _refused(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — top-level CLI error boundary
         return _error("QUEUE_ERROR", exc, args.level)
     c = res["counts"]
     _out(
@@ -641,7 +645,7 @@ def shard_command(argv: list[str]) -> int:
         )
     except Refused as exc:
         return _refused(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — top-level CLI error boundary
         return _error("SHARD_ERROR", exc, args.level)
 
     _out(

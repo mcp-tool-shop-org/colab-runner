@@ -356,7 +356,8 @@ class StudyLedger:
             ]
         else:
             entry["reservations"] = []
-        windows = entry.get("windows") if isinstance(entry.get("windows"), list) else []
+        raw_windows = entry.get("windows")
+        windows = raw_windows if isinstance(raw_windows, list) else []
         opened_gpu = any(_window_locks_gpu(w) for w in windows)
         if not entry["reservations"] and not opened_gpu:
             entry["card"] = None

@@ -535,7 +535,7 @@ def _own_group() -> dict:
     """Popen arguments that give the CLI a process group of its own."""
     if os.name == "posix":
         return {"start_new_session": True}
-    return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # pragma: no cover - Windows only; CI runs Linux
+    return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}  # pragma: no cover - Windows only; CI runs Linux
 
 
 def kill_group(proc: subprocess.Popen) -> None:
@@ -559,10 +559,11 @@ def _drain(proc: subprocess.Popen) -> str:
         return out or ""
     except subprocess.TimeoutExpired:
         for pipe in (proc.stdout, proc.stderr):
-            try:
-                pipe.close()
-            except OSError:  # pragma: no cover
-                pass
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:  # pragma: no cover
+                    pass
         try:
             proc.wait(timeout=KILL_WAIT_S)
         except subprocess.TimeoutExpired:  # pragma: no cover - a SIGKILLed child is reaped at once
@@ -622,25 +623,26 @@ class BackgroundCall:
     def kill(self) -> CliResult:
         """Kill the call's process group, unless it has already ended (then it is only reaped)."""
         if self.result is None and self.proc.poll() is not None:
-            self._finish(self.proc.returncode)
+            return self._finish(self.proc.returncode)
         if self.result is None:
-            self._kill(None)
+            return self._kill(None)
         return self.result
 
-    def _kill(self, rc: Optional[int]) -> None:
+    def _kill(self, rc: Optional[int]) -> CliResult:
         self.killed = True
         kill_group(self.proc)
         try:
             self.proc.wait(timeout=KILL_WAIT_S)
         except subprocess.TimeoutExpired:  # pragma: no cover - a SIGKILLed child is reaped at once
             pass
-        self._finish(rc if rc is not None else (self.proc.returncode if self.proc.returncode is not None else -9))
+        return self._finish(rc if rc is not None else (self.proc.returncode if self.proc.returncode is not None else -9))
 
-    def _finish(self, rc: int) -> None:
+    def _finish(self, rc: int) -> CliResult:
         folder = Path(self._tmp.name)
         out, err = _read(folder / "out.txt"), _read(folder / "err.txt")
         self._tmp.cleanup()
         self.result = CliResult(int(rc), scrub_tokens(out), scrub_tokens(err))
+        return self.result
 
 
 class Colab:

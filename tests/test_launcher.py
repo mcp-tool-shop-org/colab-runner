@@ -2055,7 +2055,8 @@ class ChunkedDownloadTest(unittest.TestCase):
             self.assertFalse((dest_p / "truncated.txt").exists())
             good_tar = root / "good.tar"
             with tarfile.open(good_tar, "w:") as tf:
-                ti = tarfile.TarInfo("ok.txt"); ti.size = 2
+                ti = tarfile.TarInfo("ok.txt")
+                ti.size = 2
                 tf.addfile(ti, io.BytesIO(b"ok"))
             raw_tar = good_tar.read_bytes()
             tar_reply = CliResult(0, "CR_TAR_READY\nCR_TAR_PART /content/j_out/dir1.tar.part0000 %d %s\n" % (

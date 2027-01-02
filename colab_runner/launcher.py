@@ -462,7 +462,9 @@ def _pid_alive(pid: int) -> bool:
 
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         STILL_ACTIVE = 259
-        k32 = ctypes.windll.kernel32
+        windll = getattr(ctypes, "windll", None)
+        assert windll is not None
+        k32 = windll.kernel32
         handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         if not handle:
             return k32.GetLastError() == 5  # ACCESS_DENIED -> exists
@@ -666,7 +668,7 @@ def _open_phase_signals():
     if threading.current_thread() is not threading.main_thread():
         yield sig_state
         return
-    sigs = [signal.SIGINT, signal.SIGTERM]
+    sigs: list[signal.Signals] = [signal.SIGINT, signal.SIGTERM]
     if hasattr(signal, "SIGHUP"):
         sigs.append(signal.SIGHUP)
     old: dict[Any, Any] = {}
@@ -771,7 +773,7 @@ class LocalColab(Colab):
             out_fh = (Path(tmp.name) / "out.txt").open("w", encoding="utf-8")
             err_fh = (Path(tmp.name) / "err.txt").open("w", encoding="utf-8")
             try:
-                kwargs = {"start_new_session": True} if os.name == "posix" else {}
+                kwargs: dict[str, Any] = {"start_new_session": True} if os.name == "posix" else {}
                 proc = subprocess.Popen(
                     [sys.executable, str(cell)],
                     stdin=subprocess.DEVNULL, stdout=out_fh, stderr=err_fh, env=self.env, **kwargs,
@@ -860,6 +862,8 @@ def _apply_overrides(
     if eff_max_rate is None:
         eff_max_rate = card_spec.default_rate
     require_number("MAX_RATE_INVALID", "max_rate", eff_max_rate)
+    if eff_max_rate is None:
+        raise Refused("MAX_RATE_INVALID", "max_rate must be a finite number > 0 (got None)")
     if float(eff_max_rate) < card_spec.min_rate:
         log("rate note (not a refusal): max_rate %g/h is below %s catalog floor %g/h"
             % (float(eff_max_rate), card_spec.name, card_spec.min_rate))
@@ -1335,8 +1339,8 @@ def verify_pending_stop(
 ) -> bool:
     try:
         sess = colab.sessions()
-    except Exception:
-        sess = CliResult(1, "", "sessions failed")
+    except (OSError, RuntimeError, ValueError) as exc:
+        sess = CliResult(1, "", "sessions failed: %s" % exc)
     want = pool_key_for_card(resolve_card(str(pending.get("card") or "V5E1")), pending.get("shape"))
     rows = parse_sessions_output(sess.out) if sess.ok else []
     if sess.ok and not any(r.get("session") == session or (r.get("session") == "?" and pool_key_for_session_row(r) == want) for r in rows):
@@ -1359,15 +1363,15 @@ def _finalize_close(
         try:
             sess = colab.sessions()
             outcome["session_gone_confirmed"] = bool(sess.ok) and not any(r.get("session") == session for r in parse_sessions_output(sess.out))
-        except Exception:
-            pass
+        except (OSError, RuntimeError, ValueError) as exc:
+            runner.log("post-stop sessions check failed: %s: %s" % (type(exc).__name__, exc))
     return bool(outcome["session_stopped_confirmed"]), stopped_at
 
 
 def _read_end_balance(colab: Colab) -> Optional[float]:
     try:
         res = colab.usage()
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return None
     if not res.ok:
         return None
@@ -1493,8 +1497,8 @@ def reconcile_stopped_outcome(
     try:
         sess = colab.sessions()
         outcome["session_gone_confirmed"] = bool(sess.ok) and not any(r.get("session") == session for r in parse_sessions_output(sess.out))
-    except Exception:
-        pass
+    except (OSError, RuntimeError, ValueError):
+        outcome["session_gone_confirmed"] = None
     outcome["outcome_bucket"] = classify_window_outcome(outcome)
     write_json_atomic(outcome_path, outcome)
 
@@ -1605,7 +1609,9 @@ def launch_window(
             "cleanup_bound_s %g is below required cleanup bound %g s (runner own %g s + declared outputs %g s)"
             % (eff_cleanup, min_bound, own_bound_s, outputs_bound_s),
         )
-    guard_log = lambda msg: log(scrub(msg))
+    def guard_log(msg: str) -> None:
+        log(scrub(msg))
+
     guard = SpendGuard(max_rate=eff_max_rate, cap=eff_cap, margin=eff_margin, cleanup_bound_s=eff_cleanup, log=guard_log)
     eff_session = session or default_session_name(spec, card_spec.name)
     window_id = "%s-%s" % (_slug(spec.job), uuid.uuid4().hex[:8])
@@ -1762,8 +1768,8 @@ def launch_window(
         outcome.update({"opened": "unknown", "session_stopped_confirmed": False, "session_gone_confirmed": False})
         try:
             client.stop(eff_session)
-        except BaseException:
-            pass
+        except (OSError, RuntimeError, ValueError) as exc:
+            log(scrub("best-effort TPU stop failed: %s: %s" % (type(exc).__name__, exc)))
         log(scrub("TPU open timed out (server state unknown): run `colab sessions`, then `colab stop -s <id>` or `colab_runner stop --out-dir %s` (delete stop_pending.json by hand only after checking `colab sessions`)" % out_path))
         return False, clock()
 
@@ -1773,7 +1779,8 @@ def launch_window(
             _stop_unknown_tpu() if tpu_open_uncertain
             else _finalize_close(client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock)
         )
-        _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=stopped_at - t_open_monotonic,
+        elapsed_open = (stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0
+        _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=elapsed_open,
                     bal_end=_read_end_balance(client))
         outcome.update({"status": status, "exit_code": 2, "cap_trip": cap_trip, "refusal": refusal})
         write_json_atomic(out_path / "outcome.json", outcome)
@@ -1859,8 +1866,11 @@ def launch_window(
                     outcome["opened_at"] = _utc_now()
                     open_req_s = TPU_OPEN_TIMEOUT_S if card_spec.cli_flag == "--tpu" else 180.0
                     new_t_lim, tripped_out = _next_call_timeout(open_req_s, sig_state)
-                    if tripped_out is not None:
-                        return tripped_out
+                    if tripped_out is not None or new_t_lim is None:
+                        return tripped_out if tripped_out is not None else _close_open_trip(
+                            sig_state, status="cap",
+                            cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+                        )
                     new_res = client.new_session(
                         eff_session, card=card_spec.cli_gpu, shape=clean_shape,
                         cli_flag=card_spec.cli_flag, timeout=float(new_t_lim),
@@ -1885,8 +1895,11 @@ def launch_window(
                         confirmed_shape_mismatch = False
                         for attempt in range(1, max(1, int(shape_check_attempts)) + 1):
                             sess_t_lim, tripped_out = _next_call_timeout(30.0, sig_state)
-                            if tripped_out is not None:
-                                return tripped_out
+                            if tripped_out is not None or sess_t_lim is None:
+                                return tripped_out if tripped_out is not None else _close_open_trip(
+                                    sig_state, status="cap",
+                                    cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+                                )
                             after_open = client.sessions(timeout=float(sess_t_lim))
                             rows = parse_sessions_output(after_open.out) if after_open.ok else []
                             row = next((r for r in rows if r.get("session") == eff_session), None)
@@ -1907,8 +1920,11 @@ def launch_window(
                             stopped_ok, stopped_at = _finalize_close(
                                 client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
                             )
-                            _book_spend(outcome, card_spec=card_spec, guard=guard,
-                                        elapsed_s=stopped_at - t_open_monotonic, bal_end=_read_end_balance(client))
+                            _book_spend(
+                                outcome, card_spec=card_spec, guard=guard,
+                                elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
+                                bal_end=_read_end_balance(client),
+                            )
                             outcome["status"] = "shape_mismatch"
                             outcome["exit_code"] = 2
                             outcome["refusal"] = error_record(
@@ -1929,8 +1945,11 @@ def launch_window(
 
                         for idx in range(max(1, int(post_open_polls))):
                             u_t_lim, tripped_out = _next_call_timeout(60.0, sig_state)
-                            if tripped_out is not None:
-                                return tripped_out
+                            if tripped_out is not None or u_t_lim is None:
+                                return tripped_out if tripped_out is not None else _close_open_trip(
+                                    sig_state, status="cap",
+                                    cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+                                )
                             u = client.usage(timeout=float(u_t_lim))
                             guard.fold_usage(u.out if u.ok else u.err, rc=u.rc, epoch=clock(), at=_utc_now())
                             decision = guard.decision()
@@ -1939,8 +1958,11 @@ def launch_window(
                                 stopped_ok, stopped_at = _finalize_close(
                                     client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
                                 )
-                                _book_spend(outcome, card_spec=card_spec, guard=guard,
-                                            elapsed_s=stopped_at - t_open_monotonic, bal_end=_read_end_balance(client))
+                                _book_spend(
+                                    outcome, card_spec=card_spec, guard=guard,
+                                    elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
+                                    bal_end=_read_end_balance(client),
+                                )
                                 outcome["status"] = "cap"
                                 outcome["exit_code"] = 2
                                 outcome["cap_trip"] = error_record(
@@ -1971,8 +1993,11 @@ def launch_window(
             uploads = [(lp, f"{vm_content_base}/{lp.name}") for lp in bundle_upload_files] + [(script_path, remote_script)]
             for local_f, remote_f in uploads:
                 up_t_lim, tripped_out = _next_call_timeout(120.0, sig_state)
-                if tripped_out is not None:
-                    return tripped_out
+                if tripped_out is not None or up_t_lim is None:
+                    return tripped_out if tripped_out is not None else _close_open_trip(
+                        sig_state, status="cap",
+                        cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+                    )
                 up = client.upload(eff_session, str(local_f), remote_f, timeout=float(up_t_lim))
                 if not up.ok:
                     tripped_out = _trip_open_bound(sig_state)
@@ -1983,8 +2008,11 @@ def launch_window(
                     stopped_ok, stopped_at = _finalize_close(
                         client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
                     )
-                    _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=stopped_at - t_open_monotonic,
-                                bal_end=_read_end_balance(client))
+                    _book_spend(
+                        outcome, card_spec=card_spec, guard=guard,
+                        elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
+                        bal_end=_read_end_balance(client),
+                    )
                     outcome["status"] = "upload_failed"
                     outcome["exit_code"] = 2
                     outcome["refusal"] = error_record("UPLOAD_FAILED", "upload of %s failed: %s" % (local_f.name, msg))
@@ -2004,7 +2032,8 @@ def launch_window(
                         stopped_ok, stopped_at = _finalize_close(
                             client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
                         )
-                    except BaseException:
+                    except BaseException as stop_exc:  # noqa: BLE001 — preserve original exception while logging cleanup failure
+                        log(scrub("open-phase cleanup stop failed: %s: %s" % (type(stop_exc).__name__, stop_exc)))
                         stopped_ok, stopped_at = False, clock()
                 elapsed_exc = (stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0
                 if t_open_monotonic is not None:
@@ -2128,7 +2157,7 @@ def launch_window(
                     unreachable_polls=spec.unreachable_polls,
                     unreachable_s=spec.unreachable_s,
                 )
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 — book outcome in finally, then re-raise run_error
                 if isinstance(exc, _OpenInterrupted):
                     run_error = RunInterrupted(exc.signum)
                 else:

@@ -30,6 +30,7 @@ import json
 import math
 import os
 import signal
+import subprocess
 import threading
 import time
 import uuid
@@ -42,6 +43,7 @@ from colab_runner.colab_cli import (
     EXEC_REPORT_S,
     EXTRA_TOKEN_PATTERNS,
     KILL_WAIT_S,
+    BackgroundCall,
     BinaryDownloadRefused,
     QuarantineEscape,
     CliResult,
@@ -140,7 +142,7 @@ def _guard_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return fn(*args, **kwargs)
     except (Refused, RunInterrupted, KeyboardInterrupt, GuardFailed):
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — wrap arbitrary guard failures into GuardFailed
         raise GuardFailed(exc) from exc
 
 
@@ -280,20 +282,32 @@ class Runner:
         self._end_t0: Optional[float] = None
         self.clock, self.sleep = clock, sleep
         self._stop_event = stop_event
-        self.log = lambda s: log(scrub(s))  # nothing reaches the log unscrubbed
-        self.trace = lambda s: trace(scrub(s))  # one line per poll (the CLI's --verbose), scrubbed the same way
-        self._resident = None
-        self._detach_watcher_proc = None
+
+        def _scrub_log(s: str) -> None:
+            log(scrub(s))
+
+        def _scrub_trace(s: str) -> None:
+            trace(scrub(s))
+
+        self.log: Callable[[str], None] = _scrub_log  # nothing reaches the log unscrubbed
+        self.trace: Callable[[str], None] = _scrub_trace  # one line per poll (the CLI's --verbose), scrubbed the same way
+        self._resident: Optional[BackgroundCall] = None
+        self._detach_watcher_proc: Optional[subprocess.Popen[Any]] = None
         self._cleanup_signals: list[int] = []
         self._phase = "idle"
         self._res = RunResult("error")
         # a download refused in cleanup (BinaryDownloadRefused, or QuarantineEscape): it ends the run as `error`
-        self._download_refusal: Optional[BaseException] = None
+        self._download_refusal: Optional[BinaryDownloadRefused | QuarantineEscape] = None
         self._run_id = ""
         self._job_reused = False
         self._own_seen = False  # a record of this run (its own run id) has been seen, or its start confirmed
         self._foreign_id: Optional[str] = None  # the run id of the last record refused as another run's
-        self._t0, self._wall_s, self._guard = 0.0, 0.0, None
+        self._t0: float = 0.0
+        self._wall_s: float = 0.0
+        self._guard: Any = None
+        self._oom_seen = False
+        self._log_collected = False
+        self._skip_salvage = False
         self._result_written = False  # runner_result.json holds this run's end: a later quarantine rewrites it
         self._prior_detail = ""
         self._job_env: dict[str, str] = {
@@ -593,9 +607,10 @@ class Runner:
         try:
             from colab_runner.watcher import spawn_detached_watcher
 
-            self._detach_watcher_proc = spawn_detached_watcher(os.getpid(), self.out_dir)
-            self.log("detached watcher spawned: pid %s" % self._detach_watcher_proc.pid)
-        except Exception as exc:
+            proc = spawn_detached_watcher(os.getpid(), self.out_dir)
+            self._detach_watcher_proc = proc
+            self.log("detached watcher spawned: pid %s" % proc.pid)
+        except (OSError, ValueError, ImportError) as exc:
             self._detach_watcher_proc = None
             self.log("detached watcher not spawned: %s: %s" % (type(exc).__name__, exc))
 
@@ -647,7 +662,10 @@ class Runner:
         self._t0 = min(float(opened_monotonic), now_m) if opened_monotonic is not None else now_m
         self._wall_s, self._guard = float(wall_s), guard
         if guard is not None and getattr(guard, "log", None) is None and hasattr(guard, "_emit"):
-            guard.log = lambda msg: self.log(scrub(msg))
+            def _guard_log(msg: str) -> None:
+                self.log(scrub(msg))
+
+            guard.log = _guard_log
         self._resident, self._oom_seen, self._log_collected, self._skip_salvage = None, False, False, False
         self._res = RunResult("error")
         # scrubbed up front, like every other field a lane or a trip can carry (res.last, res.detail, ...): never
@@ -658,7 +676,7 @@ class Runner:
         self._job_reused = False
         self._own_seen, self._foreign_id = False, None
         self._result_written, self._prior_detail = False, ""
-        self._cleanup_signals: list[int] = []
+        self._cleanup_signals = []
         self._phase = "run"
         self._end_t0 = None
         handlers: Optional[dict] = None
@@ -676,7 +694,7 @@ class Runner:
                                unreachable_polls, unreachable_s)
             except RunInterrupted as exc:
                 self._end_as("interrupted", "signal %s" % _signal_name(exc.signum))
-            except BaseException as exc:  # any crash, KeyboardInterrupt included: stop first, then let it go on
+            except BaseException as exc:  # noqa: BLE001 — stop session first on any crash, then re-raise after finally
                 self._end_as("interrupted" if isinstance(exc, KeyboardInterrupt) else "error",
                              "%s: %s" % (type(exc).__name__, exc))
                 if isinstance(exc, (BinaryDownloadRefused, QuarantineEscape, GuardFailed)):
@@ -787,6 +805,8 @@ class Runner:
         """A binary download refused in cleanup ends the run as `error`; the end it replaced is kept
         (`prior_reason`, and named in the detail)."""
         exc = self._download_refusal
+        if exc is None:
+            return
         if self._res.reason != "error" and self._res.prior_reason is None:
             self._res.prior_reason, self._prior_detail = self._res.reason, self._res.detail
         detail = "%s: %s" % (type(exc).__name__, exc)
@@ -834,7 +854,7 @@ class Runner:
                             fold(u.out if u.ok else u.err, rc=u.rc, epoch=usage_t, at=_utc_now())
                         except (Refused, RunInterrupted, KeyboardInterrupt):
                             raise
-                        except Exception as exc:  # a bad usage read is logged, never a stop
+                        except Exception as exc:  # noqa: BLE001 — 3-stop-reason rule: flaky usage read is logged, never a stop
                             self.log("usage read not parsed (not a stop): %s" % type(exc).__name__)
                 left_now, nearer = self._time_left()
                 trip = _guard_call(guard.check, self.clock() - self._t0)
@@ -953,7 +973,7 @@ class Runner:
                 self._record_quarantine(entry)
             self.log("cleanup step %s failed: %s: %s" % (name, type(exc).__name__, exc))
             return None
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 — isolate cleanup step so stop_session always runs
             self.log("cleanup step %s failed: %s: %s" % (name, type(exc).__name__, exc))
             return None
 
@@ -1055,7 +1075,7 @@ class Runner:
     def _arm_signals(self) -> Optional[dict]:
         if threading.current_thread() is not threading.main_thread():
             return None  # only the main thread can take signals; a caller's thread keeps the try/finally
-        sigs = [signal.SIGINT, signal.SIGTERM]
+        sigs: list[signal.Signals] = [signal.SIGINT, signal.SIGTERM]
         if hasattr(signal, "SIGHUP"):
             sigs.append(signal.SIGHUP)
         old = {}

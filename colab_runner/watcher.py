@@ -92,7 +92,7 @@ def _stop_with_retries(out_dir: Path, marker: Path, retries: int, stop: Callable
         err = None
         try:
             rc = stop()
-        except Exception as exc:  # the default stop_fn raises only on a bug; an injected one might too
+        except Exception as exc:  # noqa: BLE001 — isolate injected stop_fn failure so retries and watcher_result.json still run
             rc, err = None, "%s: %s" % (type(exc).__name__, exc)
         marker_present = marker.is_file()
         ok = (rc == 0) and not marker_present

@@ -209,9 +209,12 @@ class QueueSpec:
             shape_in = None if raw_shape is None else str(raw_shape).strip().lower() or None
             card_spec, clean_shape = validate_card_and_shape(raw_card, shape_in)
 
-            eff_cap = float(entry.get("cap") if entry.get("cap") is not None else spec.cap)
-            eff_rate = float(entry.get("max_rate") if entry.get("max_rate") is not None else (spec.max_rate or 0.0))
-            eff_wall = float(entry.get("wall_s") if entry.get("wall_s") is not None else spec.wall_s)
+            raw_cap = entry.get("cap")
+            raw_rate_entry = entry.get("max_rate")
+            raw_wall = entry.get("wall_s")
+            eff_cap = float(spec.cap if raw_cap is None else raw_cap)
+            eff_rate = float((spec.max_rate or 0.0) if raw_rate_entry is None else raw_rate_entry)
+            eff_wall = float(spec.wall_s if raw_wall is None else raw_wall)
             if eff_cap <= 0 or eff_rate <= 0 or eff_wall <= 0:
                 raise Refused("SPEC_INVALID", "queued job %r cap, max_rate, and wall_s must be > 0" % job_id)
 
@@ -384,6 +387,7 @@ def _parse_job_fallbacks(
         if raw_rate is None and fb_card_spec.card_class == "cpu":
             raw_rate = fb_card_spec.default_rate
         require_number("SPEC_INVALID", "%s.max_rate" % scope, raw_rate)
+        assert raw_rate is not None
         fb_rate = float(raw_rate)
 
         raw_after = item.get("after_refusals", 1)
@@ -629,7 +633,7 @@ def run_queue(
         eff_stop.set()
 
     if threading.current_thread() is threading.main_thread():
-        sigs = [signal.SIGINT, signal.SIGTERM]
+        sigs: list[signal.Signals] = [signal.SIGINT, signal.SIGTERM]
         if hasattr(signal, "SIGHUP"):
             sigs.append(signal.SIGHUP)
         for s in sigs:
@@ -763,7 +767,7 @@ def run_queue(
                         outcome = json.loads(outcome_file.read_text(encoding="utf-8"))
                     except (OSError, ValueError):
                         outcome = None
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — isolate per-job failure into queue_state.json
                 err_msg = "%s: %s" % (type(exc).__name__, scrub(str(exc)))
                 outcome_file = slot.out_dir / "outcome.json"
                 if outcome_file.is_file():
@@ -823,16 +827,23 @@ def run_queue(
                     pending_json, saved_open = _load_opt_json(pend_path), _load_opt_json(marker)
                     sess = json.loads((marker if marker.is_file() else pend_path).read_text(encoding="utf-8")).get("session")
                     comp_client = client if client is not None else cli_from_env()
-                    vfn = (
-                        (lambda d=slot.out_dir, c=comp_client, s=sess, p=pending_json, o=saved_open: verify_pending_stop(d, c, s, p, o))
-                        if sess and (pending_json or {}).get("reason") == "tpu_open_timeout_unknown"
-                        else None
-                    )
+                    vfn: Optional[Callable[[], bool]] = None
+                    if sess and pending_json is not None and pending_json.get("reason") == "tpu_open_timeout_unknown":
+                        def _verify_stop(
+                            od: Path = slot.out_dir,
+                            cl: Any = comp_client,
+                            ss: str = sess,
+                            pj: Any = pending_json,
+                            so: Optional[dict[str, Any]] = saved_open,
+                        ) -> bool:
+                            return verify_pending_stop(od, cl, ss, pj, so)
+
+                        vfn = _verify_stop
                     if sess and Runner(comp_client, sess, slot.out_dir, log=log).stop_session(verify=vfn):
                         reconciled = reconcile_stopped_outcome(slot.out_dir, comp_client, sess)
                         if reconciled is not None:
                             rec["spend_ccu"], rec["session_stopped_confirmed"] = float(reconciled.get("spend_ccu") or rec["spend_ccu"]), True
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — record stop reconciliation error without aborting queue state write
                     err_msg = err_msg or scrub(str(exc))
 
             attempt_rec: dict[str, Any] = {
