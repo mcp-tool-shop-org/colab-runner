@@ -9,35 +9,33 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from colab_runner.cards import (
     CARD_CHECK_FAIL_RC, TOTAL_SESSION_CEILING, CardSpec, StudyLedger, pool_key_for_card,
     pool_key_for_session_row, resolve_card, shape_row_label, validate_card_and_shape,
 )
 from colab_runner.colab_cli import (
-    KILL_WAIT_S, TIMEOUT_RC, TPU_OPEN_TIMEOUT_S, BackgroundCall, BinaryDownloadRefused, CliResult, Colab,
+    KILL_WAIT_S, TIMEOUT_RC, TPU_OPEN_TIMEOUT_S, BinaryDownloadRefused, CliResult, Colab,
     QuarantineEscape,
     _has_ctrl_or_nul,
-    _validate_download_paths,
     cli_from_env,
     default_quarantine_dir,
     parse_sessions_output,
     scrub,
     scrub_local,
-    write_cell,
 )
 from colab_runner.errors import GuardFailed, Refused, cap_trip_record, error_record
+from colab_runner.local_colab import LocalColab
 from colab_runner.manifest import DEFAULT_SEALED_HOST, StagedInputRecord, WindowSpec, render_vm_script, stage_inputs
 from colab_runner.queue import classify_window_outcome
 from colab_runner.runner import (
@@ -45,6 +43,7 @@ from colab_runner.runner import (
     MIN_CALL_S,
     _CELL_TRANSIENT_ENV,
     RunInterrupted,
+    RunResult,
     Runner,
     _guard_call,
     require_number,
@@ -692,144 +691,6 @@ def _open_phase_signals():
             signal.signal(s, prev)
         if not exc_in_flight and sig_state["deferred"]:
             raise RunInterrupted(sig_state["deferred"][0])
-
-
-class LocalColab(Colab):
-    """Offline directory-backed `Colab` stand-in for `--local-cpu` dry runs (never touches Google Colab)."""
-
-    def __init__(self, content_dir: Path, **kw):
-        super().__init__(("local-cpu",), **kw)
-        self.content_dir = Path(content_dir)
-        self.content_dir.mkdir(parents=True, exist_ok=True)
-        self.active_sessions: dict[str, dict[str, str]] = {}
-        self.confirmed_stops: list[str] = []
-
-    def _translate_remote(self, remote: str) -> Path:
-        root = self.content_dir.resolve()
-        norm = remote.replace("\\", "/").strip()
-        if norm == "/content":
-            return self.content_dir
-        if norm.startswith("/content/"):
-            rel = norm[len("/content/"):]
-            dest = (self.content_dir / rel).resolve()
-            if not dest.is_relative_to(root):
-                raise ValueError("remote path escapes /content: %s" % remote)
-            return dest
-        if Path(remote).is_absolute():
-            dest = Path(remote).resolve()
-            if not dest.is_relative_to(root):
-                raise ValueError("remote path escapes content root: %s" % remote)
-            return dest
-        dest = (self.content_dir / norm.lstrip("/")).resolve()
-        if not dest.is_relative_to(root):
-            raise ValueError("remote path escapes content root: %s" % remote)
-        return dest
-
-    def sessions(self, timeout: float = 30.0) -> CliResult:
-        lines = [
-            "[%s] local | Hardware: %s | Shape: %s | Variant: %s"
-            % (name, info["card"], info["shape"], "DEFAULT" if info["card"] == "CPU" else "GPU")
-            for name, info in sorted(self.active_sessions.items())
-        ]
-        return CliResult(0, "\n".join(lines) + ("\n" if lines else ""))
-
-    def new_session(self, session: str, *, card: str, shape: Optional[str] = None,
-                    cli_flag: str = "--gpu", timeout: float = 180.0) -> CliResult:
-        label = "High-RAM" if (card.upper() == "CPU" or shape == "high-mem") else "Standard"
-        self.active_sessions[session] = {"card": card.upper(), "shape": label}
-        return CliResult(0, "Started session %s (%s)\n" % (session, label))
-
-    def upload(self, session: str, local: str, remote: str, timeout: float = 120.0) -> CliResult:
-        if session not in self.active_sessions:
-            return CliResult(1, "", "session %s not open" % session)
-        dest = self._translate_remote(remote)
-        if dest.parent != self.content_dir.resolve():
-            return CliResult(1, "", "500 Server Error: parent directory does not exist for %s" % remote)
-        shutil.copyfile(local, dest)
-        return CliResult(0, "Uploaded %s\n" % remote)
-
-    def exec_cell(self, session: str, source: str, env: Mapping[str, str] | None = None,
-                  timeout: float = 60.0) -> CliResult:
-        if session not in self.active_sessions:
-            return CliResult(1, "", "session %s not open" % session)
-        merged = dict(env or {})
-        with tempfile.TemporaryDirectory(prefix="colab-local-cell-") as tmp:
-            cell = write_cell(Path(tmp), source, merged)
-            saved_argv = self.argv
-            self.argv = [sys.executable]
-            try:
-                return self.run([str(cell)], timeout)
-            finally:
-                self.argv = saved_argv
-
-    def start_cell(self, session: str, source: str, env: Mapping[str, str] | None = None,
-                   timeout: float = 60.0) -> BackgroundCall:
-        merged = dict(env or {})
-        saved_argv = self.argv
-        self.argv = [sys.executable]
-        try:
-            tmp = tempfile.TemporaryDirectory(prefix="colab-local-bg-")
-            cell = write_cell(Path(tmp.name), source, merged)
-            out_fh = (Path(tmp.name) / "out.txt").open("w", encoding="utf-8")
-            err_fh = (Path(tmp.name) / "err.txt").open("w", encoding="utf-8")
-            try:
-                kwargs: dict[str, Any] = {"start_new_session": True} if os.name == "posix" else {}
-                proc = subprocess.Popen(
-                    [sys.executable, str(cell)],
-                    stdin=subprocess.DEVNULL, stdout=out_fh, stderr=err_fh, env=self.env, **kwargs,
-                )
-            finally:
-                out_fh.close()
-                err_fh.close()
-            return BackgroundCall(proc, tmp, time.monotonic() + max(0.0, float(timeout)))
-        finally:
-            self.argv = saved_argv
-
-    def download(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
-        _validate_download_paths(remote, local)
-        try:
-            src = self._translate_remote(remote)
-            if not src.exists():
-                return CliResult(1, "", "no such file: %s" % remote)
-            if src.is_dir():
-                return CliResult(1, "", "is a directory: %s" % remote)
-            dst = Path(local)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
-            return CliResult(0, "")
-        finally:
-            if not self._skip_download_scrub:
-                scrub_local(
-                    local, quarantine_dir=self.quarantine_dir, base_dir=self._base_dir,
-                    log=self.log, on_quarantine=self.on_quarantine,
-                )
-
-    def download_unscrubbed(self, session: str, remote: str, local: str, timeout: float = 120.0) -> CliResult:
-        _validate_download_paths(remote, local)
-        src = self._translate_remote(remote)
-        if not src.exists():
-            return CliResult(1, "", "no such file: %s" % remote)
-        if src.is_dir():
-            return CliResult(1, "", "is a directory: %s" % remote)
-        dst = Path(local)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
-        return CliResult(0, "")
-
-    def stop(self, session: str, timeout: float = 120.0) -> CliResult:
-        self.active_sessions.pop(session, None)
-        self.confirmed_stops.append(session)
-        return CliResult(0, "Stopped %s\n" % session)
-
-    def restart_kernel(self, session: str, timeout: float = 180.0) -> CliResult:
-        return CliResult(0, "restarted\n")
-
-    def usage(self, timeout: float = 60.0) -> CliResult:
-        return CliResult(
-            0,
-            "Current balance: 100.00 compute units\nUsage rate: 0.26 / hr\nActive assignments: %d\n"
-            % len(self.active_sessions),
-        )
 
 
 def _apply_overrides(
@@ -1538,43 +1399,306 @@ def _prepare_bundle_uploads(bundle_path: Path, chunk_bytes: Optional[int] = None
     return digest, parts
 
 
-def launch_window(
+@dataclass
+class _PreparedLaunch:
+    """Validated window configuration, staged inputs/script, and initial spend guard."""
+
+    spec: WindowSpec
+    out_path: Path
+    created_out_dir: bool
+    card_spec: CardSpec
+    clean_shape: Optional[str]
+    eff_max_rate: float
+    eff_cap: float
+    eff_wall_s: float
+    eff_margin: float
+    eff_cleanup: float
+    eff_resident: bool
+    eff_purpose: str
+    eff_line: str
+    merged_env: dict[str, str]
+    live_mode: bool
+    local_cpu: bool
+    s_dir: Optional[Path]
+    l_file: Optional[Path]
+    ledger: Optional[StudyLedger]
+    guard: SpendGuard
+    guard_log: Callable[[str], None]
+    eff_session: str
+    window_id: str
+    staged_inputs: list[StagedInputRecord]
+    sealed_record: Optional[dict[str, Any]]
+    bundle_path: Path
+    script_name: str
+    script_path: Path
+    bundle_upload_files: list[Path]
+    budget: dict[str, Any]
+
+
+@dataclass
+class _LaunchSession:
+    """Active window runtime state shared across open, upload, execution, and teardown phases."""
+
+    prep: _PreparedLaunch
+    client: Colab
+    vm_content: str
+    vm_content_base: str
+    remote_script: str
+    outcome: dict[str, Any]
+    runner: Runner
+    guard: SpendGuard
+    lock_path: Path
+    min_balance: Optional[float]
+    post_open_polls: int
+    rate_poll_interval_s: float
+    shape_check_attempts: int
+    clock: Callable[[], float]
+    sleep: Callable[[float], None]
+    log: Callable[[str], None]
+    stop_event: Optional[threading.Event]
+    t_open_monotonic: Optional[float] = None
+    tpu_open_uncertain: bool = False
+    marker_written: bool = False
+    lock_held: bool = False
+
+    @contextlib.contextmanager
+    def with_state_lock(self) -> Iterator[None]:
+        if self.lock_held:
+            yield
+        else:
+            with _open_lock(self.lock_path, clock=self.clock, sleep=self.sleep):
+                yield
+
+    def open_time_left(self) -> tuple[float, str]:
+        elapsed = max(0.0, self.clock() - self.t_open_monotonic) if self.t_open_monotonic is not None else 0.0
+        wall_left = _guard_call(
+            lg.evaluate_wall_guard, elapsed_s=elapsed, wall_s=self.prep.eff_wall_s, grace_s=0.0,
+        )["remaining_s"]
+        cap_left = _guard_call(self.guard.seconds_left, elapsed)
+        return (cap_left, "cap") if cap_left < wall_left else (wall_left, "wall")
+
+    def record_window_outcome(self, stopped_ok: bool) -> None:
+        self.outcome["outcome_bucket"] = classify_window_outcome(self.outcome)
+        if not self.prep.live_mode or self.prep.ledger is None or self.prep.card_spec.card_class != "gpu":
+            return
+        with self.with_state_lock():
+            if not self.outcome["opened"] and stopped_ok:
+                self.prep.ledger.release_reservation(self.prep.spec.study, window_id=self.prep.window_id)
+            self.prep.ledger.record_window(self.prep.spec.study, self.outcome)
+
+    def stop_unknown_tpu(self) -> tuple[bool, float]:
+        write_json_atomic(
+            self.prep.out_path / "stop_pending.json",
+            {
+                "session": self.prep.eff_session,
+                "reason": "tpu_open_timeout_unknown",
+                "card": self.prep.card_spec.name,
+                "shape": self.prep.clean_shape,
+            },
+        )
+        self.outcome.update({"opened": "unknown", "session_stopped_confirmed": False, "session_gone_confirmed": False})
+        try:
+            self.client.stop(self.prep.eff_session)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.log(scrub("best-effort TPU stop failed: %s: %s" % (type(exc).__name__, exc)))
+        self.log(scrub(
+            "TPU open timed out (server state unknown): run `colab sessions`, then `colab stop -s <id>` or "
+            "`colab_runner stop --out-dir %s` (delete stop_pending.json by hand only after checking `colab sessions`)"
+            % self.prep.out_path
+        ))
+        return False, self.clock()
+
+    def close_open_trip(
+        self,
+        sig_state: dict[str, Any],
+        *,
+        status: str,
+        cap_trip: Optional[dict[str, Any]] = None,
+        refusal: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        sig_state["cleaning"] = True
+        stopped_ok, stopped_at = (
+            self.stop_unknown_tpu()
+            if self.tpu_open_uncertain
+            else _finalize_close(
+                self.client, self.prep.eff_session, self.prep.out_path,
+                self.outcome, self.runner, already_stopped=None, clock=self.clock,
+            )
+        )
+        elapsed_open = (stopped_at - self.t_open_monotonic) if self.t_open_monotonic is not None else 0.0
+        _book_spend(
+            self.outcome, card_spec=self.prep.card_spec, guard=self.guard,
+            elapsed_s=elapsed_open, bal_end=_read_end_balance(self.client),
+        )
+        self.outcome.update({"status": status, "exit_code": 2, "cap_trip": cap_trip, "refusal": refusal})
+        write_json_atomic(self.prep.out_path / "outcome.json", self.outcome)
+        self.record_window_outcome(stopped_ok)
+        return self.outcome
+
+    def trip_open_bound(self, sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+        if self.t_open_monotonic is None:
+            return None
+        elapsed = max(0.0, self.clock() - self.t_open_monotonic)
+        if _guard_call(lg.evaluate_wall_guard, elapsed_s=elapsed, wall_s=self.prep.eff_wall_s, grace_s=0.0)["tripped"]:
+            return self.close_open_trip(
+                sig_state,
+                status="wall",
+                refusal=error_record("CAP_CEILING_REACHED", "wall %.0fs reached during open phase" % self.prep.eff_wall_s),
+            )
+        trip = _guard_call(self.guard.check, elapsed)
+        if trip or _guard_call(self.guard.seconds_left, elapsed) <= 1e-3:
+            return self.close_open_trip(
+                sig_state,
+                status="cap",
+                cap_trip=(
+                    cap_trip_record(scrub(trip))
+                    if trip
+                    else error_record("CAP_CEILING_REACHED", "the cap was reached during open phase")
+                ),
+            )
+        return None
+
+    def next_call_timeout(self, default_s: float, sig_state: dict[str, Any]) -> float | dict[str, Any]:
+        tripped = self.trip_open_bound(sig_state)
+        if tripped is not None:
+            return tripped
+        left, _ = self.open_time_left()
+        if left < MIN_CALL_S:
+            if left > 0:
+                self.sleep(left)
+            tripped = self.trip_open_bound(sig_state)
+            if tripped is not None:
+                return tripped
+            return self.close_open_trip(
+                sig_state,
+                status="cap",
+                cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+            )
+        return min(float(default_s), left)
+
+
+class _OutputCollector:
+    """Budget-clamped collect and salvage callbacks bound to one launched window."""
+
+    def __init__(self, ls: _LaunchSession) -> None:
+        self._ls = ls
+        self._tar_timeout_s = _tar_timeout_s(ls.prep.spec.download_parts)
+        self.collected: list[str] = []
+        self.salvaged: list[str] = []
+        self.output_errors: dict[str, str] = {}
+        self.collect_attempted = False
+
+    def _next_cleanup_budget(self, max_call_s: float) -> Optional[float]:
+        ls = self._ls
+        now = ls.clock()
+        stop_res_s = ls.runner.stop_bound_s()
+        end_t0 = ls.runner._end_t0 if ls.runner._end_t0 is not None else now
+        cleanup_rem_s = ls.prep.eff_cleanup - max(0.0, now - end_t0) - stop_res_s
+        if ls.t_open_monotonic is not None:
+            cap_total_s = (ls.prep.eff_cap / ls.guard.priced_rate()) * 3600.0
+            cap_rem_s = cap_total_s - max(0.0, now - ls.t_open_monotonic) - stop_res_s
+            rem_s = min(cleanup_rem_s, cap_rem_s) - 1e-3
+        else:
+            rem_s = cleanup_rem_s - 1e-3
+        call_budget_s = rem_s - 2.0 * KILL_WAIT_S
+        if call_budget_s < MIN_CALL_S:
+            ls.log("cleanup download skipped: %.2fs left after reserving %.0fs for stop" % (rem_s, stop_res_s))
+            return None
+        return min(float(max_call_s), call_budget_s)
+
+    def _next_download_timeout(self) -> Optional[float]:
+        return self._next_cleanup_budget(self._ls.runner.download_timeout_s)
+
+    def _next_exec_timeout(self) -> Optional[float]:
+        return self._next_cleanup_budget(self._tar_timeout_s)
+
+    def _download_vm_card(self, dest_list: list[str]) -> bool:
+        dl_t = self._next_download_timeout()
+        if dl_t is None:
+            return False
+        ls = self._ls
+        vm_card_local = ls.prep.out_path / "vm_card.json"
+        remote_vm_card = "%s/%s_out/vm_card.json" % (ls.vm_content_base, ls.prep.spec.job)
+        vm_res = ls.runner.download(remote_vm_card, vm_card_local, timeout=dl_t)
+        if (
+            ls.prep.card_spec.card_class == "gpu"
+            and vm_res.ok
+            and vm_card_local.is_file()
+            and "vm_card.json" not in dest_list
+        ):
+            dest_list.append("vm_card.json")
+        return True
+
+    def collect(self) -> bool:
+        self.collect_attempted = True
+        ls = self._ls
+        ok = self._download_vm_card(self.collected)
+        if ok and ls.prep.spec.collect_outputs:
+            _, dl_ok = _download_declared_outputs(
+                ls.runner,
+                ls.prep.spec.collect_outputs,
+                ls.prep.out_path / "collected",
+                content=ls.vm_content,
+                job=ls.prep.spec.job,
+                next_timeout=self._next_download_timeout,
+                next_exec_timeout=self._next_exec_timeout,
+                output_errors=self.output_errors,
+                download_parts=ls.prep.spec.download_parts,
+                transferred_out=self.collected,
+            )
+            ok = dl_ok and all(rel in self.collected for rel in ls.prep.spec.collect_outputs)
+        return ok
+
+    def salvage(self, reason: str) -> bool:
+        ls = self._ls
+        ok = self._download_vm_card(self.salvaged)
+        if ok and ls.prep.spec.salvage_outputs:
+            _, dl_ok = _download_declared_outputs(
+                ls.runner,
+                ls.prep.spec.salvage_outputs,
+                ls.prep.out_path / "salvage",
+                content=ls.vm_content,
+                job=ls.prep.spec.job,
+                next_timeout=self._next_download_timeout,
+                next_exec_timeout=self._next_exec_timeout,
+                output_errors=self.output_errors,
+                download_parts=ls.prep.spec.download_parts,
+                transferred_out=self.salvaged,
+            )
+            ok = dl_ok
+        return ok
+
+
+def _prepare_launch(
     spec_path: Path | str,
     out_dir: Path | str,
     *,
-    card: Optional[str] = None,
-    shape: Optional[str] = None,
-    session: Optional[str] = None,
-    cap: Optional[float] = None,
-    max_rate: Optional[float] = None,
-    wall_s: Optional[float] = None,
-    cleanup_bound_s: Optional[float] = None,
-    margin: Optional[float] = None,
-    resident: Optional[bool] = None,
-    extra_env: Sequence[str] = (),
-    dry: bool = False,
-    local_cpu: bool = False,
-    allow_sealed: bool = False,
-    actual_host: str = DEFAULT_SEALED_HOST,
-    state_dir: Optional[Path | str] = None,
-    study_ledger: Optional[Path | str] = None,
-    open_lock: Optional[Path | str] = None,
-    purpose: Optional[str] = None,
-    line: Optional[str] = None,
-    min_balance: Optional[float] = None,
-    fallback_info: Optional[Mapping[str, Any]] = None,
-    post_open_polls: int = 6,
-    rate_poll_interval_s: float = 5.0,
-    shape_check_attempts: int = 3,
-    colab: Optional[Colab] = None,
-    runner_cls: type[Runner] = Runner,
-    clock: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
-    log: Callable[[str], None] = lambda s: None,
-    trace: Callable[[str], None] = lambda s: None,
-    stop_event: Optional[threading.Event] = None,
-) -> dict[str, Any]:
-    """Validate, stage, plan (`--dry`), or execute (`--local-cpu` / live) one Colab window end-to-end."""
+    card: Optional[str],
+    shape: Optional[str],
+    session: Optional[str],
+    cap: Optional[float],
+    max_rate: Optional[float],
+    wall_s: Optional[float],
+    cleanup_bound_s: Optional[float],
+    margin: Optional[float],
+    resident: Optional[bool],
+    extra_env: Sequence[str],
+    dry: bool,
+    local_cpu: bool,
+    allow_sealed: bool,
+    actual_host: str,
+    state_dir: Optional[Path | str],
+    study_ledger: Optional[Path | str],
+    purpose: Optional[str],
+    line: Optional[str],
+    min_balance: Optional[float],
+    post_open_polls: int,
+    rate_poll_interval_s: float,
+    shape_check_attempts: int,
+    runner_cls: type[Runner],
+    log: Callable[[str], None],
+) -> _PreparedLaunch:
+    """Validate spec/overrides, enforce cleanup & study invariants, stage inputs, and render VM script."""
     _refuse_native_windows()
     if min_balance is not None:
         require_number("SPEC_INVALID", "min_balance", min_balance, inclusive=True)
@@ -1609,6 +1733,7 @@ def launch_window(
             "cleanup_bound_s %g is below required cleanup bound %g s (runner own %g s + declared outputs %g s)"
             % (eff_cleanup, min_bound, own_bound_s, outputs_bound_s),
         )
+
     def guard_log(msg: str) -> None:
         log(scrub(msg))
 
@@ -1650,585 +1775,592 @@ def launch_window(
     )
     script_path.write_text(script_text, encoding="utf-8", newline="\n")
 
-    if dry:
-        plan = {
-            "schema_version": 1,
-            "mode": "dry_run",
-            "window_id": window_id,
-            "session": eff_session,
-            "project": {
-                "repo": spec.repo, "study": spec.study, "job": spec.job, "description": spec.description,
-                "purpose": eff_purpose, "line": eff_line,
-            },
-            "purpose": eff_purpose,
-            "line": eff_line,
-            "card": card_spec.name,
-            "card_class": card_spec.card_class,
-            "shape": clean_shape,
-            "min_vram_mib": spec.vram_floor_for(card_spec),
-            "wall_s": eff_wall_s,
-            "resident": eff_resident,
-            "budget": budget,
-            "budget_summary": format_launch_budget(budget),
-            "staged_files": [asdict(s) for s in staged_inputs],
-            "sealed": sealed_record,
-            "script": str(script_path),
-            "bundle": str(bundle_path),
-            "outputs": {
-                "collect": list(spec.collect_outputs),
-                "salvage": list(spec.salvage_outputs),
-                "download_parts": spec.download_parts,
-            },
-        }
-        if min_balance is not None:
-            plan["min_balance"] = float(min_balance)
-        write_json_atomic(out_path / "dry_run_plan.json", plan)
-        return plan
+    return _PreparedLaunch(
+        spec=spec,
+        out_path=out_path,
+        created_out_dir=created_out_dir,
+        card_spec=card_spec,
+        clean_shape=clean_shape,
+        eff_max_rate=eff_max_rate,
+        eff_cap=eff_cap,
+        eff_wall_s=eff_wall_s,
+        eff_margin=eff_margin,
+        eff_cleanup=eff_cleanup,
+        eff_resident=eff_resident,
+        eff_purpose=eff_purpose,
+        eff_line=eff_line,
+        merged_env=merged_env,
+        live_mode=live_mode,
+        local_cpu=local_cpu,
+        s_dir=s_dir,
+        l_file=l_file,
+        ledger=ledger,
+        guard=guard,
+        guard_log=guard_log,
+        eff_session=eff_session,
+        window_id=window_id,
+        staged_inputs=staged_inputs,
+        sealed_record=sealed_record,
+        bundle_path=bundle_path,
+        script_name=script_name,
+        script_path=script_path,
+        bundle_upload_files=bundle_upload_files,
+        budget=budget,
+    )
 
-    mode_name = "local_cpu" if local_cpu else "live"
+
+def _write_dry_run_plan(prep: _PreparedLaunch, *, min_balance: Optional[float]) -> dict[str, Any]:
+    plan: dict[str, Any] = {
+        "schema_version": 1,
+        "mode": "dry_run",
+        "window_id": prep.window_id,
+        "session": prep.eff_session,
+        "project": {
+            "repo": prep.spec.repo,
+            "study": prep.spec.study,
+            "job": prep.spec.job,
+            "description": prep.spec.description,
+            "purpose": prep.eff_purpose,
+            "line": prep.eff_line,
+        },
+        "purpose": prep.eff_purpose,
+        "line": prep.eff_line,
+        "card": prep.card_spec.name,
+        "card_class": prep.card_spec.card_class,
+        "shape": prep.clean_shape,
+        "min_vram_mib": prep.spec.vram_floor_for(prep.card_spec),
+        "wall_s": prep.eff_wall_s,
+        "resident": prep.eff_resident,
+        "budget": prep.budget,
+        "budget_summary": format_launch_budget(prep.budget),
+        "staged_files": [asdict(s) for s in prep.staged_inputs],
+        "sealed": prep.sealed_record,
+        "script": str(prep.script_path),
+        "bundle": str(prep.bundle_path),
+        "outputs": {
+            "collect": list(prep.spec.collect_outputs),
+            "salvage": list(prep.spec.salvage_outputs),
+            "download_parts": prep.spec.download_parts,
+        },
+    }
+    if min_balance is not None:
+        plan["min_balance"] = float(min_balance)
+    write_json_atomic(prep.out_path / "dry_run_plan.json", plan)
+    return plan
+
+
+def _init_launch_session(
+    prep: _PreparedLaunch,
+    *,
+    colab: Optional[Colab],
+    runner_cls: type[Runner],
+    fallback_info: Optional[Mapping[str, Any]],
+    open_lock: Optional[Path | str],
+    min_balance: Optional[float],
+    post_open_polls: int,
+    rate_poll_interval_s: float,
+    shape_check_attempts: int,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+    log: Callable[[str], None],
+    trace: Callable[[str], None],
+    stop_event: Optional[threading.Event],
+) -> _LaunchSession:
+    """Resolve the Colab client, persist `window_meta.json`, and construct the active `_LaunchSession`."""
+    mode_name = "local_cpu" if prep.local_cpu else "live"
     if colab is not None:
         client = colab
-    elif local_cpu:
-        client = LocalColab(out_path / "_local_vm_content")
+    elif prep.local_cpu:
+        client = LocalColab(prep.out_path / "_local_vm_content")
     else:
         client = cli_from_env()
     if isinstance(client, Colab) and client.log is None:
         client.log = log
     vm_content = str(client.content_dir.resolve()) if isinstance(client, LocalColab) else "/content"
     vm_content_base = vm_content.rstrip("/\\") or "/"
-    remote_script = "%s/%s" % (vm_content_base, script_name)
+    remote_script = "%s/%s" % (vm_content_base, prep.script_name)
 
     outcome = _base_outcome(
-        window_id=window_id, session=eff_session, spec=spec, card_spec=card_spec,
-        shape=clean_shape, mode=mode_name, cap_ccu=eff_cap, margin_ccu=eff_margin,
-        cleanup_bound_s=eff_cleanup, max_rate=eff_max_rate, staged=staged_inputs,
-        sealed=sealed_record, purpose=eff_purpose, line=eff_line,
+        window_id=prep.window_id,
+        session=prep.eff_session,
+        spec=prep.spec,
+        card_spec=prep.card_spec,
+        shape=prep.clean_shape,
+        mode=mode_name,
+        cap_ccu=prep.eff_cap,
+        margin_ccu=prep.eff_margin,
+        cleanup_bound_s=prep.eff_cleanup,
+        max_rate=prep.eff_max_rate,
+        staged=prep.staged_inputs,
+        sealed=prep.sealed_record,
+        purpose=prep.eff_purpose,
+        line=prep.eff_line,
     )
     if fallback_info is not None:
         outcome["fallback"] = dict(fallback_info)
+    lock_path = _default_open_lock_path(open_lock)
     meta = {
         "schema_version": 1,
-        "window_id": window_id,
+        "window_id": prep.window_id,
         "launcher_pid": os.getpid(),
-        "session": eff_session,
+        "session": prep.eff_session,
         "project": outcome["project"],
-        "purpose": eff_purpose,
-        "line": eff_line,
-        "card": card_spec.name,
-        "card_class": card_spec.card_class,
-        "shape": clean_shape,
+        "purpose": prep.eff_purpose,
+        "line": prep.eff_line,
+        "card": prep.card_spec.name,
+        "card_class": prep.card_spec.card_class,
+        "shape": prep.clean_shape,
         "mode": mode_name,
         "started_at": _utc_now(),
-        "wall_s": eff_wall_s,
-        "cap_ccu": eff_cap,
-        "margin_ccu": eff_margin,
-        "cleanup_bound_s": eff_cleanup,
-        "max_rate": eff_max_rate,
-        "state_dir": str(s_dir) if s_dir is not None else None,
-        "study_ledger": str(l_file) if l_file is not None else None,
-        "open_lock": str(_default_open_lock_path(open_lock)),
+        "wall_s": prep.eff_wall_s,
+        "cap_ccu": prep.eff_cap,
+        "margin_ccu": prep.eff_margin,
+        "cleanup_bound_s": prep.eff_cleanup,
+        "max_rate": prep.eff_max_rate,
+        "state_dir": str(prep.s_dir) if prep.s_dir is not None else None,
+        "study_ledger": str(prep.l_file) if prep.l_file is not None else None,
+        "open_lock": str(lock_path),
     }
-    write_json_atomic(out_path / "window_meta.json", meta)
+    write_json_atomic(prep.out_path / "window_meta.json", meta)
 
     runner = runner_cls(
-        client, eff_session, out_path, job=spec.job, content=vm_content, poll_s=spec.poll_s,
+        client, prep.eff_session, prep.out_path, job=prep.spec.job, content=vm_content, poll_s=prep.spec.poll_s,
         pre_opened=True, clock=clock, sleep=sleep, log=log, trace=trace, stop_event=stop_event,
     )
-    lock_path = _default_open_lock_path(open_lock)
-    t_open_monotonic: Optional[float] = None
-    tpu_open_uncertain = False
-    marker_written = False
-    lock_held = False
+    return _LaunchSession(
+        prep=prep,
+        client=client,
+        vm_content=vm_content,
+        vm_content_base=vm_content_base,
+        remote_script=remote_script,
+        outcome=outcome,
+        runner=runner,
+        guard=prep.guard,
+        lock_path=lock_path,
+        min_balance=min_balance,
+        post_open_polls=post_open_polls,
+        rate_poll_interval_s=rate_poll_interval_s,
+        shape_check_attempts=shape_check_attempts,
+        clock=clock,
+        sleep=sleep,
+        log=log,
+        stop_event=stop_event,
+    )
 
-    @contextlib.contextmanager
-    def _with_state_lock():
-        if lock_held:
-            yield
-        else:
-            with _open_lock(lock_path, clock=clock, sleep=sleep):
-                yield
 
-    def _open_time_left() -> tuple[float, str]:
-        elapsed = max(0.0, clock() - t_open_monotonic) if t_open_monotonic is not None else 0.0
-        wall_left = _guard_call(lg.evaluate_wall_guard, elapsed_s=elapsed, wall_s=eff_wall_s, grace_s=0.0)["remaining_s"]
-        cap_left = _guard_call(guard.seconds_left, elapsed)
-        return (cap_left, "cap") if cap_left < wall_left else (wall_left, "wall")
+def _preflight_open_lock(ls: _LaunchSession) -> None:
+    """Under `_open_lock`, verify pool ceilings, pre-open usage/balance floor, and study card reservation."""
+    prep = ls.prep
+    rows = _read_sessions_strict(ls.client)
+    _pool_check(rows, session=prep.eff_session, card_spec=prep.card_spec, shape=prep.clean_shape)
+    pre_rate, pre_assign, bal_start = _read_pre_open_usage(ls.client, card_spec=prep.card_spec, log=ls.log)
+    ls.outcome["account_balance"]["start"] = bal_start
+    if prep.live_mode and ls.min_balance is not None:
+        if bal_start is None:
+            ls.log("pre-open balance unreadable (not a stop): continuing without min_balance floor check")
+        elif bal_start < float(ls.min_balance):
+            if prep.created_out_dir:
+                shutil.rmtree(prep.out_path, ignore_errors=True)
+            else:
+                shutil.rmtree(prep.out_path / "staged", ignore_errors=True)
+                (prep.out_path / "window_meta.json").unlink(missing_ok=True)
+            raise Refused(
+                "BALANCE_BELOW_FLOOR",
+                "account balance %.2f compute units is below pre-open floor %.2f"
+                % (bal_start, float(ls.min_balance)),
+            )
+    ls.guard = SpendGuard(
+        max_rate=prep.eff_max_rate,
+        cap=prep.eff_cap,
+        margin=prep.eff_margin,
+        cleanup_bound_s=prep.eff_cleanup,
+        pre_open_rate=pre_rate,
+        pre_open_assignments=pre_assign,
+        balance=bal_start,
+        log=prep.guard_log,
+    )
+    warn = neighbour_warning(pre_assign or 0)
+    if warn:
+        ls.log(scrub(warn))
+    if prep.ledger is not None and prep.card_spec.card_class == "gpu" and prep.live_mode:
+        prep.ledger.reserve_card(prep.spec.study, prep.card_spec.name, session=prep.eff_session, window_id=prep.window_id)
 
-    def _record_window_outcome(stopped_ok: bool) -> None:
-        outcome["outcome_bucket"] = classify_window_outcome(outcome)
-        if not live_mode or ledger is None or card_spec.card_class != "gpu":
-            return
-        with _with_state_lock():
-            if not outcome["opened"] and stopped_ok:
-                ledger.release_reservation(spec.study, window_id=window_id)
-            ledger.record_window(spec.study, outcome)
 
-    def _stop_unknown_tpu() -> tuple[bool, float]:
-        write_json_atomic(out_path / "stop_pending.json", {"session": eff_session, "reason": "tpu_open_timeout_unknown", "card": card_spec.name, "shape": clean_shape})
-        outcome.update({"opened": "unknown", "session_stopped_confirmed": False, "session_gone_confirmed": False})
-        try:
-            client.stop(eff_session)
-        except (OSError, RuntimeError, ValueError) as exc:
-            log(scrub("best-effort TPU stop failed: %s: %s" % (type(exc).__name__, exc)))
-        log(scrub("TPU open timed out (server state unknown): run `colab sessions`, then `colab stop -s <id>` or `colab_runner stop --out-dir %s` (delete stop_pending.json by hand only after checking `colab sessions`)" % out_path))
-        return False, clock()
+def _verify_gpu_shape(ls: _LaunchSession, sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Confirm the assigned GPU session shape matches the requested shape; close on confirmed mismatch."""
+    prep = ls.prep
+    expected_shape = shape_row_label(prep.clean_shape or "standard")
+    observed_shape: Optional[str] = None
+    confirmed_shape_mismatch = False
+    for attempt in range(1, max(1, int(ls.shape_check_attempts)) + 1):
+        sess_t_lim = ls.next_call_timeout(30.0, sig_state)
+        if isinstance(sess_t_lim, dict):
+            return sess_t_lim
+        after_open = ls.client.sessions(timeout=float(sess_t_lim))
+        rows = parse_sessions_output(after_open.out) if after_open.ok else []
+        row = next((r for r in rows if r.get("session") == prep.eff_session), None)
+        observed_shape = row.get("shape") if row else None
+        if after_open.ok and observed_shape == expected_shape:
+            break
+        if after_open.ok and observed_shape is not None and observed_shape != expected_shape:
+            confirmed_shape_mismatch = True
+            break
+        if attempt < int(ls.shape_check_attempts):
+            left_s, _ = ls.open_time_left()
+            wait_s = min(2.0 * attempt, max(0.0, left_s))
+            if wait_s > 0:
+                ls.sleep(wait_s)
 
-    def _close_open_trip(sig_state: dict[str, Any], *, status: str, cap_trip=None, refusal=None) -> dict[str, Any]:
-        sig_state["cleaning"] = True
-        stopped_ok, stopped_at = (
-            _stop_unknown_tpu() if tpu_open_uncertain
-            else _finalize_close(client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock)
+    if confirmed_shape_mismatch:
+        return ls.close_open_trip(
+            sig_state,
+            status="shape_mismatch",
+            refusal=error_record(
+                "SHAPE_MISMATCH",
+                "expected Shape: %s for %s, got %r" % (expected_shape, prep.card_spec.name, observed_shape),
+            ),
         )
-        elapsed_open = (stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0
-        _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=elapsed_open,
-                    bal_end=_read_end_balance(client))
-        outcome.update({"status": status, "exit_code": 2, "cap_trip": cap_trip, "refusal": refusal})
-        write_json_atomic(out_path / "outcome.json", outcome)
-        _record_window_outcome(stopped_ok)
-        return outcome
+    if observed_shape != expected_shape:
+        ls.log("post-open `colab sessions` shape check inconclusive (got %r); continuing" % (observed_shape,))
+    return ls.trip_open_bound(sig_state)
 
-    def _trip_open_bound(sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
-        if t_open_monotonic is None:
+
+def _poll_post_open_rate(ls: _LaunchSession, sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Launch-time rate check before handoff to `Runner.run` (never runs mid-window)."""
+    prep = ls.prep
+    for idx in range(max(1, int(ls.post_open_polls))):
+        u_t_lim = ls.next_call_timeout(60.0, sig_state)
+        if isinstance(u_t_lim, dict):
+            return u_t_lim
+        u = ls.client.usage(timeout=float(u_t_lim))
+        ls.guard.fold_usage(u.out if u.ok else u.err, rc=u.rc, epoch=ls.clock(), at=_utc_now())
+        decision = ls.guard.decision()
+        if decision == "above_max":
+            return ls.close_open_trip(
+                sig_state,
+                status="cap",
+                cap_trip=error_record(
+                    "RATE_ABOVE_MAX",
+                    "window stable rate %s/h exceeds max_rate %s/h"
+                    % (ls.guard.state.get("best_stable"), prep.eff_max_rate),
+                ),
+            )
+        tripped_out = ls.trip_open_bound(sig_state)
+        if tripped_out is not None:
+            return tripped_out
+        if decision in ("ok", "unattributable"):
+            break
+        if idx + 1 < int(ls.post_open_polls):
+            left_s, _ = ls.open_time_left()
+            pause_s = min(max(0.0, float(ls.rate_poll_interval_s)), max(0.0, left_s))
+            if pause_s > 0:
+                ls.sleep(pause_s)
+    if ls.guard.decision() == "unread":
+        ls.log("post-open usage rate not settled; continuing priced locally at max_rate %g/h" % prep.eff_max_rate)
+    return None
+
+
+def _open_and_verify_session(ls: _LaunchSession, sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Acquire `_open_lock`, open the Colab session, and run launch-time GPU shape and rate checks."""
+    prep = ls.prep
+    with _open_lock(ls.lock_path, clock=ls.clock, sleep=ls.sleep):
+        ls.lock_held = True
+        try:
+            _preflight_open_lock(ls)
+            write_json_atomic(
+                prep.out_path / "session_open.json",
+                {"session": prep.eff_session, "job": prep.spec.job, "content": ls.vm_content},
+            )
+            ls.marker_written = True
+            # Count wall and cap spend from immediately BEFORE `colab new` (Colab bills from assignment).
+            ls.t_open_monotonic = ls.clock()
+            ls.outcome["opened_at"] = _utc_now()
+            open_req_s = TPU_OPEN_TIMEOUT_S if prep.card_spec.cli_flag == "--tpu" else 180.0
+            new_t_lim = ls.next_call_timeout(open_req_s, sig_state)
+            if isinstance(new_t_lim, dict):
+                return new_t_lim
+            new_res = ls.client.new_session(
+                prep.eff_session,
+                card=prep.card_spec.cli_gpu,
+                shape=prep.clean_shape,
+                cli_flag=prep.card_spec.cli_flag,
+                timeout=float(new_t_lim),
+            )
+            if getattr(ls.client, "last_tpu_shim_used", None) is False:
+                ls.outcome["tpu_timeout_shim"] = "fallback_default_cli"
+            if not new_res.ok:
+                ls.tpu_open_uncertain = _is_tpu_timeout(prep.card_spec, new_res)
+                tripped_out = ls.trip_open_bound(sig_state) if float(new_t_lim) < open_req_s else None
+                if tripped_out is not None:
+                    return tripped_out
+                return ls.close_open_trip(
+                    sig_state,
+                    status="open_failed",
+                    refusal=error_record(
+                        "SESSION_OPEN_FAILED",
+                        "colab new failed: %s" % scrub((new_res.err or new_res.out or "rc=%s" % new_res.rc).strip()),
+                    ),
+                )
+
+            ls.outcome["opened"] = True
+            if prep.card_spec.card_class == "gpu":
+                early = _verify_gpu_shape(ls, sig_state)
+                if early is not None:
+                    return early
+                return _poll_post_open_rate(ls, sig_state)
             return None
-        elapsed = max(0.0, clock() - t_open_monotonic)
-        if _guard_call(lg.evaluate_wall_guard, elapsed_s=elapsed, wall_s=eff_wall_s, grace_s=0.0)["tripped"]:
-            return _close_open_trip(
-                sig_state, status="wall",
-                refusal=error_record("CAP_CEILING_REACHED", "wall %.0fs reached during open phase" % eff_wall_s),
-            )
-        trip = _guard_call(guard.check, elapsed)
-        if trip or _guard_call(guard.seconds_left, elapsed) <= 1e-3:
-            return _close_open_trip(
-                sig_state, status="cap",
-                cap_trip=cap_trip_record(scrub(trip)) if trip else error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
-            )
-        return None
+        finally:
+            ls.lock_held = False
 
-    def _next_call_timeout(default_s: float, sig_state: dict[str, Any]) -> tuple[Optional[float], Optional[dict[str, Any]]]:
-        tripped = _trip_open_bound(sig_state)
-        if tripped is not None:
-            return None, tripped
-        left, _ = _open_time_left()
-        if left < MIN_CALL_S:
-            if left > 0:
-                sleep(left)
-            tripped = _trip_open_bound(sig_state)
-            if tripped is not None:
-                return None, tripped
-            return None, _close_open_trip(
-                sig_state, status="cap",
-                cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
+
+def _upload_staged_files(ls: _LaunchSession, sig_state: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Upload staged bundle parts and driver script flat into `vm_content`, bounded by cap/wall."""
+    prep = ls.prep
+    uploads = [(lp, f"{ls.vm_content_base}/{lp.name}") for lp in prep.bundle_upload_files] + [
+        (prep.script_path, ls.remote_script),
+    ]
+    for local_f, remote_f in uploads:
+        up_t_lim = ls.next_call_timeout(120.0, sig_state)
+        if isinstance(up_t_lim, dict):
+            return up_t_lim
+        up = ls.client.upload(prep.eff_session, str(local_f), remote_f, timeout=float(up_t_lim))
+        if not up.ok:
+            tripped_out = ls.trip_open_bound(sig_state)
+            if tripped_out is not None:
+                return tripped_out
+            msg = scrub((up.err or up.out or "rc=%s" % up.rc).strip())
+            return ls.close_open_trip(
+                sig_state,
+                status="upload_failed",
+                refusal=error_record("UPLOAD_FAILED", "upload of %s failed: %s" % (local_f.name, msg)),
             )
-        return min(float(default_s), left), None
+    return ls.trip_open_bound(sig_state)
+
+
+def _handle_open_phase_exception(
+    ls: _LaunchSession, sig_state: dict[str, Any], exc: BaseException,
+) -> None:
+    """Stop any opened/marked session on open-phase exception, book spend, and persist `outcome.json`."""
+    if not ls.marker_written:
+        return
+    prep = ls.prep
+    sig_state["cleaning"] = True
+    if ls.t_open_monotonic is not None and not ls.outcome["opened"] and prep.card_spec.cli_flag == "--tpu":
+        stopped_ok, stopped_at = ls.stop_unknown_tpu()
+    else:
+        try:
+            stopped_ok, stopped_at = _finalize_close(
+                ls.client, prep.eff_session, prep.out_path, ls.outcome, ls.runner,
+                already_stopped=None, clock=ls.clock,
+            )
+        except BaseException as stop_exc:  # noqa: BLE001 — preserve original exception while logging cleanup failure
+            ls.log(scrub("open-phase cleanup stop failed: %s: %s" % (type(stop_exc).__name__, stop_exc)))
+            stopped_ok, stopped_at = False, ls.clock()
+    elapsed_exc = (stopped_at - ls.t_open_monotonic) if ls.t_open_monotonic is not None else 0.0
+    if ls.t_open_monotonic is not None:
+        _book_spend(
+            ls.outcome, card_spec=prep.card_spec, guard=ls.guard,
+            elapsed_s=elapsed_exc, bal_end=_read_end_balance(ls.client),
+        )
+    is_int = isinstance(exc, (_OpenInterrupted, KeyboardInterrupt))
+    ls.outcome["status"] = "interrupted" if is_int else "error"
+    ls.outcome["exit_code"] = 2
+    if not is_int and ls.outcome["refusal"] is None:
+        code = exc.code if isinstance(exc, GuardFailed) else "UNEXPECTED_ERROR"
+        msg = exc.message if isinstance(exc, GuardFailed) else ("%s: %s" % (type(exc).__name__, exc))
+        ls.outcome["refusal"] = error_record(code, scrub(msg))
+    write_json_atomic(prep.out_path / "outcome.json", ls.outcome)
+    ls.record_window_outcome(stopped_ok)
+
+
+def _finalize_run_outcome(
+    ls: _LaunchSession,
+    collector: _OutputCollector,
+    *,
+    run_result: Optional[RunResult],
+    run_error: Optional[BaseException],
+    stopped_ok: bool,
+    stopped_at: float,
+) -> None:
+    """Book spend, classify final status/exit code, write `outcome.json`, and update the study ledger."""
+    prep = ls.prep
+    outcome = ls.outcome
+    elapsed_total = stopped_at - (ls.t_open_monotonic if ls.t_open_monotonic is not None else stopped_at)
+    _book_spend(
+        outcome, card_spec=prep.card_spec, guard=ls.guard,
+        elapsed_s=elapsed_total, bal_end=_read_end_balance(ls.client),
+    )
+
+    if run_result is not None:
+        outcome["run_rc"] = run_result.rc
+        outcome["collected_outputs"] = list(collector.collected)
+        outcome["salvaged_outputs"] = list(collector.salvaged)
+        outcome["missing_outputs"] = (
+            [rel for rel in prep.spec.collect_outputs if rel not in collector.collected]
+            if (run_result.reason == "done" or (collector.collect_attempted and run_result.prior_reason == "done"))
+            else []
+        )
+        outcome["output_errors"] = dict(collector.output_errors)
+        outcome["quarantined"] = list(run_result.quarantined)
+        outcome["cap_trip"] = run_result.cap_trip
+        outcome["refusal"] = run_result.refusal
+
+    if (
+        run_result is not None
+        and run_result.reason == "failed"
+        and run_result.rc == CARD_CHECK_FAIL_RC
+        and _card_mismatch_seen(prep.out_path, prep.spec.job)
+    ):
+        outcome["status"] = "card_mismatch"
+        outcome["refusal"] = error_record(
+            "CARD_MISMATCH",
+            "VM accelerator verification failed for %s (%s/vm_card.json)" % (prep.card_spec.name, prep.spec.job),
+        )
+    elif run_result is not None:
+        outcome["status"] = run_result.reason
+
+    if outcome["status"] == "done" and outcome["missing_outputs"]:
+        outcome["status"] = "partial"
+
+    if run_error is not None:
+        is_int = isinstance(run_error, (RunInterrupted, KeyboardInterrupt))
+        outcome["status"] = "interrupted" if is_int else "error"
+        if outcome["refusal"] is None and not is_int:
+            if isinstance(run_error, (BinaryDownloadRefused, QuarantineEscape, GuardFailed)):
+                outcome["refusal"] = error_record(run_error.code, scrub(run_error.message))
+            else:
+                outcome["refusal"] = error_record(
+                    "UNEXPECTED_ERROR", scrub("%s: %s" % (type(run_error).__name__, run_error))
+                )
+        outcome["exit_code"] = 2
+    elif outcome["status"] == "done":
+        outcome["exit_code"] = 0 if stopped_ok else 3
+    else:
+        outcome["exit_code"] = 2
+
+    outcome["outcome_bucket"] = classify_window_outcome(outcome)
+    write_json_atomic(prep.out_path / "outcome.json", outcome)
+    ls.record_window_outcome(stopped_ok)
+
+
+def launch_window(
+    spec_path: Path | str,
+    out_dir: Path | str,
+    *,
+    card: Optional[str] = None,
+    shape: Optional[str] = None,
+    session: Optional[str] = None,
+    cap: Optional[float] = None,
+    max_rate: Optional[float] = None,
+    wall_s: Optional[float] = None,
+    cleanup_bound_s: Optional[float] = None,
+    margin: Optional[float] = None,
+    resident: Optional[bool] = None,
+    extra_env: Sequence[str] = (),
+    dry: bool = False,
+    local_cpu: bool = False,
+    allow_sealed: bool = False,
+    actual_host: str = DEFAULT_SEALED_HOST,
+    state_dir: Optional[Path | str] = None,
+    study_ledger: Optional[Path | str] = None,
+    open_lock: Optional[Path | str] = None,
+    purpose: Optional[str] = None,
+    line: Optional[str] = None,
+    min_balance: Optional[float] = None,
+    fallback_info: Optional[Mapping[str, Any]] = None,
+    post_open_polls: int = 6,
+    rate_poll_interval_s: float = 5.0,
+    shape_check_attempts: int = 3,
+    colab: Optional[Colab] = None,
+    runner_cls: type[Runner] = Runner,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    log: Callable[[str], None] = lambda s: None,
+    trace: Callable[[str], None] = lambda s: None,
+    stop_event: Optional[threading.Event] = None,
+) -> dict[str, Any]:
+    """Validate, stage, plan (`--dry`), or execute (`--local-cpu` / live) one Colab window end-to-end."""
+    prep = _prepare_launch(
+        spec_path, out_dir,
+        card=card, shape=shape, session=session, cap=cap, max_rate=max_rate, wall_s=wall_s,
+        cleanup_bound_s=cleanup_bound_s, margin=margin, resident=resident, extra_env=extra_env,
+        dry=dry, local_cpu=local_cpu, allow_sealed=allow_sealed, actual_host=actual_host,
+        state_dir=state_dir, study_ledger=study_ledger, purpose=purpose, line=line,
+        min_balance=min_balance, post_open_polls=post_open_polls,
+        rate_poll_interval_s=rate_poll_interval_s, shape_check_attempts=shape_check_attempts,
+        runner_cls=runner_cls, log=log,
+    )
+    if dry:
+        return _write_dry_run_plan(prep, min_balance=min_balance)
+
+    ls = _init_launch_session(
+        prep,
+        colab=colab, runner_cls=runner_cls, fallback_info=fallback_info, open_lock=open_lock,
+        min_balance=min_balance, post_open_polls=post_open_polls,
+        rate_poll_interval_s=rate_poll_interval_s, shape_check_attempts=shape_check_attempts,
+        clock=clock, sleep=sleep, log=log, trace=trace, stop_event=stop_event,
+    )
 
     with _open_phase_signals() as sig_state:
         try:
             if stop_event is not None and stop_event.is_set():
                 raise _OpenInterrupted(signal.SIGTERM)
-            with _open_lock(lock_path, clock=clock, sleep=sleep):
-                lock_held = True
-                try:
-                    rows = _read_sessions_strict(client)
-                    _pool_check(rows, session=eff_session, card_spec=card_spec, shape=clean_shape)
-                    pre_rate, pre_assign, bal_start = _read_pre_open_usage(client, card_spec=card_spec, log=log)
-                    outcome["account_balance"]["start"] = bal_start
-                    if live_mode and min_balance is not None:
-                        if bal_start is None:
-                            log("pre-open balance unreadable (not a stop): continuing without min_balance floor check")
-                        elif bal_start < float(min_balance):
-                            if created_out_dir:
-                                shutil.rmtree(out_path, ignore_errors=True)
-                            else:
-                                shutil.rmtree(out_path / "staged", ignore_errors=True)
-                                (out_path / "window_meta.json").unlink(missing_ok=True)
-                            raise Refused(
-                                "BALANCE_BELOW_FLOOR",
-                                "account balance %.2f compute units is below pre-open floor %.2f"
-                                % (bal_start, float(min_balance)),
-                            )
-                    guard = SpendGuard(
-                        max_rate=eff_max_rate, cap=eff_cap, margin=eff_margin, cleanup_bound_s=eff_cleanup,
-                        pre_open_rate=pre_rate, pre_open_assignments=pre_assign, balance=bal_start, log=guard_log,
-                    )
-                    warn = neighbour_warning(pre_assign or 0)
-                    if warn:
-                        log(scrub(warn))
-
-                    if ledger is not None and card_spec.card_class == "gpu" and live_mode:
-                        ledger.reserve_card(spec.study, card_spec.name, session=eff_session, window_id=window_id)
-
-                    write_json_atomic(
-                        out_path / "session_open.json", {"session": eff_session, "job": spec.job, "content": vm_content}
-                    )
-                    marker_written = True
-                    # Count wall and cap spend from immediately BEFORE `colab new` (Colab bills from assignment).
-                    t_open_monotonic = clock()
-                    outcome["opened_at"] = _utc_now()
-                    open_req_s = TPU_OPEN_TIMEOUT_S if card_spec.cli_flag == "--tpu" else 180.0
-                    new_t_lim, tripped_out = _next_call_timeout(open_req_s, sig_state)
-                    if tripped_out is not None or new_t_lim is None:
-                        return tripped_out if tripped_out is not None else _close_open_trip(
-                            sig_state, status="cap",
-                            cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
-                        )
-                    new_res = client.new_session(
-                        eff_session, card=card_spec.cli_gpu, shape=clean_shape,
-                        cli_flag=card_spec.cli_flag, timeout=float(new_t_lim),
-                    )
-                    if getattr(client, "last_tpu_shim_used", None) is False:
-                        outcome["tpu_timeout_shim"] = "fallback_default_cli"
-                    if not new_res.ok:
-                        tpu_open_uncertain = _is_tpu_timeout(card_spec, new_res)
-                        tripped_out = _trip_open_bound(sig_state) if float(new_t_lim) < open_req_s else None
-                        if tripped_out is not None:
-                            return tripped_out
-                        return _close_open_trip(
-                            sig_state, status="open_failed",
-                            refusal=error_record("SESSION_OPEN_FAILED", "colab new failed: %s" % scrub((new_res.err or new_res.out or "rc=%s" % new_res.rc).strip())),
-                        )
-
-                    outcome["opened"] = True
-
-                    if card_spec.card_class == "gpu":
-                        expected_shape = shape_row_label(clean_shape or "standard")
-                        observed_shape: Optional[str] = None
-                        confirmed_shape_mismatch = False
-                        for attempt in range(1, max(1, int(shape_check_attempts)) + 1):
-                            sess_t_lim, tripped_out = _next_call_timeout(30.0, sig_state)
-                            if tripped_out is not None or sess_t_lim is None:
-                                return tripped_out if tripped_out is not None else _close_open_trip(
-                                    sig_state, status="cap",
-                                    cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
-                                )
-                            after_open = client.sessions(timeout=float(sess_t_lim))
-                            rows = parse_sessions_output(after_open.out) if after_open.ok else []
-                            row = next((r for r in rows if r.get("session") == eff_session), None)
-                            observed_shape = row.get("shape") if row else None
-                            if after_open.ok and observed_shape == expected_shape:
-                                break
-                            if after_open.ok and observed_shape is not None and observed_shape != expected_shape:
-                                confirmed_shape_mismatch = True
-                                break
-                            if attempt < int(shape_check_attempts):
-                                left_s, _ = _open_time_left()
-                                wait_s = min(2.0 * attempt, max(0.0, left_s))
-                                if wait_s > 0:
-                                    sleep(wait_s)
-
-                        if confirmed_shape_mismatch:
-                            sig_state["cleaning"] = True
-                            stopped_ok, stopped_at = _finalize_close(
-                                client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
-                            )
-                            _book_spend(
-                                outcome, card_spec=card_spec, guard=guard,
-                                elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
-                                bal_end=_read_end_balance(client),
-                            )
-                            outcome["status"] = "shape_mismatch"
-                            outcome["exit_code"] = 2
-                            outcome["refusal"] = error_record(
-                                "SHAPE_MISMATCH",
-                                "expected Shape: %s for %s, got %r" % (expected_shape, card_spec.name, observed_shape),
-                            )
-                            write_json_atomic(out_path / "outcome.json", outcome)
-                            _record_window_outcome(stopped_ok)
-                            return outcome
-
-                        if observed_shape != expected_shape:
-                            log("post-open `colab sessions` shape check inconclusive (got %r); continuing"
-                                % (observed_shape,))
-
-                        tripped_out = _trip_open_bound(sig_state)
-                        if tripped_out is not None:
-                            return tripped_out
-
-                        for idx in range(max(1, int(post_open_polls))):
-                            u_t_lim, tripped_out = _next_call_timeout(60.0, sig_state)
-                            if tripped_out is not None or u_t_lim is None:
-                                return tripped_out if tripped_out is not None else _close_open_trip(
-                                    sig_state, status="cap",
-                                    cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
-                                )
-                            u = client.usage(timeout=float(u_t_lim))
-                            guard.fold_usage(u.out if u.ok else u.err, rc=u.rc, epoch=clock(), at=_utc_now())
-                            decision = guard.decision()
-                            if decision == "above_max":
-                                sig_state["cleaning"] = True
-                                stopped_ok, stopped_at = _finalize_close(
-                                    client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
-                                )
-                                _book_spend(
-                                    outcome, card_spec=card_spec, guard=guard,
-                                    elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
-                                    bal_end=_read_end_balance(client),
-                                )
-                                outcome["status"] = "cap"
-                                outcome["exit_code"] = 2
-                                outcome["cap_trip"] = error_record(
-                                    "RATE_ABOVE_MAX",
-                                    "window stable rate %s/h exceeds max_rate %s/h"
-                                    % (guard.state.get("best_stable"), eff_max_rate),
-                                )
-                                write_json_atomic(out_path / "outcome.json", outcome)
-                                _record_window_outcome(stopped_ok)
-                                return outcome
-                            tripped_out = _trip_open_bound(sig_state)
-                            if tripped_out is not None:
-                                return tripped_out
-                            if decision in ("ok", "unattributable"):
-                                break
-                            if idx + 1 < int(post_open_polls):
-                                left_s, _ = _open_time_left()
-                                pause_s = min(max(0.0, float(rate_poll_interval_s)), max(0.0, left_s))
-                                if pause_s > 0:
-                                    sleep(pause_s)
-                        if guard.decision() == "unread":
-                            log("post-open usage rate not settled; continuing priced locally at max_rate %g/h"
-                                % eff_max_rate)
-                finally:
-                    lock_held = False
-
-            # Open lock released: upload bundle parts and driver script flat into vm_content, bounded by cap/wall.
-            uploads = [(lp, f"{vm_content_base}/{lp.name}") for lp in bundle_upload_files] + [(script_path, remote_script)]
-            for local_f, remote_f in uploads:
-                up_t_lim, tripped_out = _next_call_timeout(120.0, sig_state)
-                if tripped_out is not None or up_t_lim is None:
-                    return tripped_out if tripped_out is not None else _close_open_trip(
-                        sig_state, status="cap",
-                        cap_trip=error_record("CAP_CEILING_REACHED", "the cap was reached during open phase"),
-                    )
-                up = client.upload(eff_session, str(local_f), remote_f, timeout=float(up_t_lim))
-                if not up.ok:
-                    tripped_out = _trip_open_bound(sig_state)
-                    if tripped_out is not None:
-                        return tripped_out
-                    sig_state["cleaning"] = True
-                    msg = scrub((up.err or up.out or "rc=%s" % up.rc).strip())
-                    stopped_ok, stopped_at = _finalize_close(
-                        client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
-                    )
-                    _book_spend(
-                        outcome, card_spec=card_spec, guard=guard,
-                        elapsed_s=(stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0,
-                        bal_end=_read_end_balance(client),
-                    )
-                    outcome["status"] = "upload_failed"
-                    outcome["exit_code"] = 2
-                    outcome["refusal"] = error_record("UPLOAD_FAILED", "upload of %s failed: %s" % (local_f.name, msg))
-                    write_json_atomic(out_path / "outcome.json", outcome)
-                    _record_window_outcome(stopped_ok)
-                    return outcome
-            tripped_out = _trip_open_bound(sig_state)
-            if tripped_out is not None:
-                return tripped_out
+            early = _open_and_verify_session(ls, sig_state)
+            if early is not None:
+                return early
+            early = _upload_staged_files(ls, sig_state)
+            if early is not None:
+                return early
         except BaseException as exc:
-            if marker_written:
-                sig_state["cleaning"] = True
-                if t_open_monotonic is not None and not outcome["opened"] and card_spec.cli_flag == "--tpu":
-                    stopped_ok, stopped_at = _stop_unknown_tpu()
-                else:
-                    try:
-                        stopped_ok, stopped_at = _finalize_close(
-                            client, eff_session, out_path, outcome, runner, already_stopped=None, clock=clock
-                        )
-                    except BaseException as stop_exc:  # noqa: BLE001 — preserve original exception while logging cleanup failure
-                        log(scrub("open-phase cleanup stop failed: %s: %s" % (type(stop_exc).__name__, stop_exc)))
-                        stopped_ok, stopped_at = False, clock()
-                elapsed_exc = (stopped_at - t_open_monotonic) if t_open_monotonic is not None else 0.0
-                if t_open_monotonic is not None:
-                    _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=elapsed_exc,
-                                bal_end=_read_end_balance(client))
-                is_int = isinstance(exc, (_OpenInterrupted, KeyboardInterrupt))
-                outcome["status"] = "interrupted" if is_int else "error"
-                outcome["exit_code"] = 2
-                if not is_int and outcome["refusal"] is None:
-                    code = exc.code if isinstance(exc, GuardFailed) else "UNEXPECTED_ERROR"
-                    msg = exc.message if isinstance(exc, GuardFailed) else ("%s: %s" % (type(exc).__name__, exc))
-                    outcome["refusal"] = error_record(code, scrub(msg))
-                write_json_atomic(out_path / "outcome.json", outcome)
-                _record_window_outcome(stopped_ok)
+            _handle_open_phase_exception(ls, sig_state, exc)
             if isinstance(exc, _OpenInterrupted):
                 raise RunInterrupted(exc.signum) from None
             raise
 
-        collected: list[str] = []
-        salvaged: list[str] = []
-        output_errors: dict[str, str] = {}
-        collect_attempted = False
-
-        def _next_cleanup_budget(max_call_s: float) -> Optional[float]:
-            now = clock()
-            stop_res_s = runner.stop_bound_s()
-            end_t0 = runner._end_t0 if runner._end_t0 is not None else now
-            cleanup_rem_s = eff_cleanup - max(0.0, now - end_t0) - stop_res_s
-            if t_open_monotonic is not None:
-                cap_total_s = (eff_cap / guard.priced_rate()) * 3600.0
-                cap_rem_s = cap_total_s - max(0.0, now - t_open_monotonic) - stop_res_s
-                rem_s = min(cleanup_rem_s, cap_rem_s) - 1e-3
-            else:
-                rem_s = cleanup_rem_s - 1e-3
-            call_budget_s = rem_s - 2.0 * KILL_WAIT_S
-            if call_budget_s < MIN_CALL_S:
-                log("cleanup download skipped: %.2fs left after reserving %.0fs for stop" % (rem_s, stop_res_s))
-                return None
-            return min(float(max_call_s), call_budget_s)
-
-        tar_timeout_s = _tar_timeout_s(spec.download_parts)
-
-        def _next_cleanup_download_timeout() -> Optional[float]:
-            return _next_cleanup_budget(runner.download_timeout_s)
-
-        def _next_cleanup_exec_timeout() -> Optional[float]:
-            return _next_cleanup_budget(tar_timeout_s)
-
-        def _download_vm_card(dest_list: list[str]) -> bool:
-            dl_t = _next_cleanup_download_timeout()
-            if dl_t is None:
-                return False
-            vm_card_local = out_path / "vm_card.json"
-            remote_vm_card = "%s/%s_out/vm_card.json" % (vm_content_base, spec.job)
-            vm_res = runner.download(remote_vm_card, vm_card_local, timeout=dl_t)
-            if (
-                card_spec.card_class == "gpu"
-                and vm_res.ok
-                and vm_card_local.is_file()
-                and "vm_card.json" not in dest_list
-            ):
-                dest_list.append("vm_card.json")
-            return True
-
-        def _do_collect() -> bool:
-            nonlocal collect_attempted
-            collect_attempted = True
-            ok = _download_vm_card(collected)
-            if ok and spec.collect_outputs:
-                _, dl_ok = _download_declared_outputs(
-                    runner, spec.collect_outputs, out_path / "collected",
-                    content=vm_content, job=spec.job,
-                    next_timeout=_next_cleanup_download_timeout,
-                    next_exec_timeout=_next_cleanup_exec_timeout,
-                    output_errors=output_errors,
-                    download_parts=spec.download_parts,
-                    transferred_out=collected,
-                )
-                ok = dl_ok and all(rel in collected for rel in spec.collect_outputs)
-            return ok
-
-        def _do_salvage(reason: str) -> bool:
-            ok = _download_vm_card(salvaged)
-            if ok and spec.salvage_outputs:
-                _, dl_ok = _download_declared_outputs(
-                    runner, spec.salvage_outputs, out_path / "salvage",
-                    content=vm_content, job=spec.job,
-                    next_timeout=_next_cleanup_download_timeout,
-                    next_exec_timeout=_next_cleanup_exec_timeout,
-                    output_errors=output_errors,
-                    download_parts=spec.download_parts,
-                    transferred_out=salvaged,
-                )
-                ok = dl_ok
-            return ok
-
+        collector = _OutputCollector(ls)
         run_env = build_job_env(
-            spec, card_spec, content=vm_content, local_cpu=local_cpu, extra_env=merged_env,
+            prep.spec, prep.card_spec, content=ls.vm_content, local_cpu=local_cpu, extra_env=prep.merged_env,
         )
-        runner._job_env = {
-            str(k): str(v) for k, v in run_env.items() if k not in _CELL_TRANSIENT_ENV
-        }
+        ls.runner._job_env = {str(k): str(v) for k, v in run_env.items() if k not in _CELL_TRANSIENT_ENV}
 
         run_error: Optional[BaseException] = None
-        run_result = None
-        need_collect = True
-        need_salvage = True
+        run_result: Optional[RunResult] = None
         try:
             try:
-                run_result = runner.run(
-                    script=remote_script,
+                run_result = ls.runner.run(
+                    script=ls.remote_script,
                     env=run_env,
-                    wall_s=eff_wall_s,
-                    guard=guard,
-                    progress_stall_s=spec.progress_stall_s,
-                    setup_stall_s=spec.setup_stall_s,
-                    resident=eff_resident,
-                    salvage=_do_salvage if need_salvage else None,
-                    collect=_do_collect if need_collect else None,
-                    opened_monotonic=t_open_monotonic,
-                    unreachable_polls=spec.unreachable_polls,
-                    unreachable_s=spec.unreachable_s,
+                    wall_s=prep.eff_wall_s,
+                    guard=ls.guard,
+                    progress_stall_s=prep.spec.progress_stall_s,
+                    setup_stall_s=prep.spec.setup_stall_s,
+                    resident=prep.eff_resident,
+                    salvage=collector.salvage,
+                    collect=collector.collect,
+                    opened_monotonic=ls.t_open_monotonic,
+                    unreachable_polls=prep.spec.unreachable_polls,
+                    unreachable_s=prep.spec.unreachable_s,
                 )
             except BaseException as exc:  # noqa: BLE001 — book outcome in finally, then re-raise run_error
-                if isinstance(exc, _OpenInterrupted):
-                    run_error = RunInterrupted(exc.signum)
-                else:
-                    run_error = exc
-                run_result = runner._res
+                run_error = RunInterrupted(exc.signum) if isinstance(exc, _OpenInterrupted) else exc
+                run_result = ls.runner._res
         finally:
             sig_state["cleaning"] = True
             stopped_ok, stopped_at = _finalize_close(
-                client, eff_session, out_path, outcome, runner,
+                ls.client, prep.eff_session, prep.out_path, ls.outcome, ls.runner,
                 already_stopped=(run_result.stopped if run_result is not None else None),
                 clock=clock,
             )
-            elapsed_total = stopped_at - (t_open_monotonic if t_open_monotonic is not None else stopped_at)
-            _book_spend(outcome, card_spec=card_spec, guard=guard, elapsed_s=elapsed_total, bal_end=_read_end_balance(client))
-
-            if run_result is not None:
-                outcome["run_rc"] = run_result.rc
-                outcome["collected_outputs"] = list(collected)
-                outcome["salvaged_outputs"] = list(salvaged)
-                outcome["missing_outputs"] = (
-                    [rel for rel in spec.collect_outputs if rel not in collected]
-                    if (run_result.reason == "done" or (collect_attempted and run_result.prior_reason == "done"))
-                    else []
-                )
-                outcome["output_errors"] = dict(output_errors)
-                outcome["quarantined"] = list(run_result.quarantined)
-                outcome["cap_trip"] = run_result.cap_trip
-                outcome["refusal"] = run_result.refusal
-
-            if (
-                run_result is not None
-                and run_result.reason == "failed"
-                and run_result.rc == CARD_CHECK_FAIL_RC
-                and _card_mismatch_seen(out_path, spec.job)
-            ):
-                outcome["status"] = "card_mismatch"
-                outcome["refusal"] = error_record(
-                    "CARD_MISMATCH",
-                    "VM accelerator verification failed for %s (%s/vm_card.json)" % (card_spec.name, spec.job),
-                )
-            elif run_result is not None:
-                outcome["status"] = run_result.reason
-
-            if outcome["status"] == "done" and outcome["missing_outputs"]:
-                outcome["status"] = "partial"
-
-            if run_error is not None:
-                is_int = isinstance(run_error, (RunInterrupted, KeyboardInterrupt))
-                outcome["status"] = "interrupted" if is_int else "error"
-                if outcome["refusal"] is None and not is_int:
-                    if isinstance(run_error, (BinaryDownloadRefused, QuarantineEscape, GuardFailed)):
-                        outcome["refusal"] = error_record(run_error.code, scrub(run_error.message))
-                    else:
-                        outcome["refusal"] = error_record(
-                            "UNEXPECTED_ERROR", scrub("%s: %s" % (type(run_error).__name__, run_error))
-                        )
-                outcome["exit_code"] = 2
-            elif outcome["status"] == "done":
-                outcome["exit_code"] = 0 if stopped_ok else 3
-            else:
-                outcome["exit_code"] = 2
-
-            outcome["outcome_bucket"] = classify_window_outcome(outcome)
-            write_json_atomic(out_path / "outcome.json", outcome)
-            _record_window_outcome(stopped_ok)
+            _finalize_run_outcome(
+                ls, collector,
+                run_result=run_result, run_error=run_error, stopped_ok=stopped_ok, stopped_at=stopped_at,
+            )
 
         if run_error is not None:
             raise run_error
         if sig_state["deferred"]:
             raise RunInterrupted(sig_state["deferred"][0])
-        return outcome
+        return ls.outcome
 
 
 def _load_opt_json(path: Path) -> Optional[dict[str, Any]]:
