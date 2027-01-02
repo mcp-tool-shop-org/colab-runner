@@ -17,32 +17,40 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 0,
+      "added": 1,
       "assigned": 0,
-      "changed": 4,
+      "changed": 21,
       "moved": 0,
-      "parts": 2,
+      "parts": 4,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
+        "kind": "landing",
+        "sentence": ".github/workflows/ci.yml is now also read by tests/test_site_a11y.py.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "tests/test_site_a11y.py"
+        ]
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-12-29; 4 files changed content.",
+        "sentence": "1 file added and 21 changed content, across 4 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "fa005e80849a4db12cbe64cbc055830dda2beb0c",
-      "generatedAt": "2026-12-29T20:17:09.720Z"
+      "commit": "062a6e3b2722057caa627305222103571ae72b69",
+      "generatedAt": "2026-12-29T21:02:37.333Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
     {
       "a": "colab_runner/colab_cli.py",
       "b": "colab_runner/runner.py",
-      "either": 15,
+      "either": 17,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -52,12 +60,12 @@
         "colab_runner"
       ],
       "relation": "inside",
-      "shared": 11
+      "shared": 12
     },
     {
       "a": "colab_runner/colab_cli.py",
       "b": "tests/test_tokens.py",
-      "either": 11,
+      "either": 12,
       "partLabels": [
         "colab_runner",
         "tests"
@@ -72,7 +80,7 @@
     {
       "a": "colab_runner/cards.py",
       "b": "tests/test_cards_and_manifest.py",
-      "either": 8,
+      "either": 9,
       "partLabels": [
         "colab_runner",
         "tests"
@@ -85,24 +93,24 @@
       "shared": 5
     },
     {
-      "a": "tests/test_cards_and_manifest.py",
-      "b": "tests/test_launcher.py",
-      "either": 9,
+      "a": "colab_runner/launcher.py",
+      "b": "colab_runner/manifest.py",
+      "either": 13,
       "partLabels": [
-        "tests",
-        "tests"
+        "colab_runner",
+        "colab_runner"
       ],
       "parts": [
-        "tests",
-        "tests"
+        "colab_runner",
+        "colab_runner"
       ],
       "relation": "inside",
-      "shared": 5
+      "shared": 7
     },
     {
       "a": "colab_runner/launcher.py",
-      "b": "colab_runner/manifest.py",
-      "either": 11,
+      "b": "colab_runner/queue.py",
+      "either": 14,
       "partLabels": [
         "colab_runner",
         "colab_runner"
@@ -112,7 +120,7 @@
         "colab_runner"
       ],
       "relation": "inside",
-      "shared": 6
+      "shared": 7
     }
   ],
   "changesTogetherNote": [
@@ -121,9 +129,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 6 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 1,
-  "commit": "062a6e3b2722057caa627305222103571ae72b69",
+  "commit": "600d0aaa783ef10fdaefb5ca00e76f7f175f1380",
   "defaultBranch": "main",
-  "derived": "4 parts, mostly Python (58 files), Astro (3), JavaScript (3), shell (3), CSS (2) and TypeScript (2). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
+  "derived": "4 parts, mostly Python (59 files), Astro (3), JavaScript (3), shell (3), CSS (2) and TypeScript (2). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.",
   "doors": [
     {
       "checks": [
@@ -142,7 +150,7 @@
         {
           "boundary": "colab_runner",
           "depth": 0,
-          "files": 19
+          "files": 20
         },
         {
           "boundary": "root",
@@ -259,12 +267,12 @@
   "edges": [],
   "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-29T21:02:37.333Z",
+  "generatedAt": "2027-01-02T02:49:54.635Z",
   "limits": [
     "1 import could not be resolved: `tests/test_fuzz_corpus.py` imports a path built at run time.",
-    "6 writes and 16 reads use paths built at run time and are not named here.",
+    "7 writes and 16 reads use paths built at run time and are not named here.",
     "3 writes go to places this repository does not track, so they are not listed as generated.",
-    "18 writes and 22 reads go to a path their caller passes, not to this repository.",
+    "17 writes and 23 reads go to a path their caller passes, not to this repository.",
     "1 write goes to a temporary directory or a path its caller passes, not to this repository.",
     "54 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 51 more.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
@@ -290,7 +298,7 @@
     "colab_runner": 23
   },
   "testedCodeParts": 1,
-  "unnamedWrites": 6,
+  "unnamedWrites": 7,
   "unread": [],
   "unreadFiles": 0,
   "unreadNote": [],
