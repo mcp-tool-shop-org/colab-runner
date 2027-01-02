@@ -50,14 +50,26 @@ function allowedReport(picomatch = {}) {
   });
 }
 
-function allowlist({ expires = '2999-12-31', ...changes } = {}) {
-  const doc = JSON.parse(readFileSync(ALLOWLIST, 'utf-8'));
-  const entry = doc.exceptions[0];
-  entry.expiresOn = expires;
+function syntheticEntry({ expires = '2999-12-31', ...changes } = {}) {
+  const entry = {
+    id: String(SOURCE),
+    package: 'picomatch',
+    range: '<=4.0.7',
+    reason: `${GHSA} synthetic test exception.`,
+    approvedBy: 'mcp-tool-shop',
+    addedOn: '2026-11-17',
+    expiresOn: expires,
+  };
   for (const [key, value] of Object.entries(changes)) {
     if (value === null) delete entry[key];
     else entry[key] = value;
   }
+  return entry;
+}
+
+function allowlist(opts = {}) {
+  const doc = JSON.parse(readFileSync(ALLOWLIST, 'utf-8'));
+  doc.exceptions = [syntheticEntry(opts)];
   return doc;
 }
 
@@ -66,7 +78,7 @@ function run(rep, exitCode, { allow = allowlist(), lock = LOCK } = {}) {
   const reportPath = path.join(dir, 'audit-report.json');
   writeFileSync(reportPath, typeof rep === 'string' ? rep : JSON.stringify(rep));
   const allowPath = path.join(dir, 'audit-allowlist.json');
-  writeFileSync(allowPath, JSON.stringify(allow));
+  writeFileSync(allowPath, typeof allow === 'string' ? allow : JSON.stringify(allow));
   const args = [SCRIPT, reportPath, allowPath, String(exitCode)];
   if (lock !== null) {
     const lockPath = path.join(dir, 'package-lock.json');
@@ -285,20 +297,39 @@ test('a non-zero npm exit with nothing flagged fails', () => {
   assert.ok(res.stderr.includes('Failing closed'), res.stderr);
 });
 
-test('the committed allowlist holds exactly the one dated exception', () => {
+test('a clean audit fails when the allowlist still contains an expired exception', () => {
+  const res = run(report({}), 0, { allow: allowlist({ expires: '2026-12-17' }) });
+  assert.notEqual(res.code, 0);
+  assert.ok(res.stderr.includes('expired audit exception(s)'), res.stderr);
+  assert.ok(res.stderr.includes('2026-12-17'), res.stderr);
+});
+
+test('a clean audit fails when the allowlist has a malformed exception or invalid JSON', () => {
+  const malformedEntry = run(report({}), 0, { allow: allowlist({ range: null }) });
+  assert.notEqual(malformedEntry.code, 0);
+  assert.ok(malformedEntry.stderr.includes('malformed audit exception(s)'), malformedEntry.stderr);
+
+  const badJson = run(report({}), 0, { allow: '{not json' });
+  assert.notEqual(badJson.code, 0);
+  assert.ok(badJson.stderr.includes('not valid JSON'), badJson.stderr);
+});
+
+test('a covered audit still fails if an unrelated expired exception lingers in the allowlist', () => {
+  const doc = allowlist();
+  doc.exceptions.push(syntheticEntry({ id: '9999999', package: 'stale-pkg', expires: '2026-12-17' }));
+  const res = run(allowedReport(), 1, { allow: doc });
+  assert.notEqual(res.code, 0);
+  assert.ok(res.stderr.includes('expired audit exception(s): 9999999 (expired 2026-12-17)'), res.stderr);
+});
+
+test('the committed allowlist has no expired exceptions and passes a clean audit', () => {
   const doc = JSON.parse(readFileSync(ALLOWLIST, 'utf-8'));
   assert.ok(doc.description.startsWith('Reviewed, time-boxed npm-audit exceptions'));
-  assert.equal(doc.exceptions.length, 1);
-  const [entry] = doc.exceptions;
-  assert.deepEqual(Object.keys(entry).sort(), ['addedOn', 'approvedBy', 'expiresOn', 'id', 'package', 'range', 'reason']);
-  assert.equal(entry.id, String(SOURCE));
-  assert.equal(entry.package, 'picomatch');
-  assert.equal(entry.range, '<=4.0.7');
-  assert.equal(entry.approvedBy, 'mcp-tool-shop');
-  assert.equal(entry.addedOn, '2026-11-17');
-  assert.equal(entry.expiresOn, '2026-12-17');
-  assert.ok(entry.reason.startsWith(`${GHSA} `));
-  assert.ok(entry.reason.includes('Remove this entry in the PR that bumps to a patched picomatch.'));
+  assert.deepEqual(doc.exceptions, []);
+
+  const res = run(report({}), 0, { allow: doc });
+  assert.equal(res.code, 0, res.stderr);
+  assert.match(res.stdout, /no high\/critical advisories/);
 });
 
 test('CI runs these tests and the gate in the Site build step, and triggers on the allowlist', () => {

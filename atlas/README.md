@@ -1,19 +1,23 @@
 # colab-runner: how it works
 
-Mapped at 2027-01-02 from commit 600d0aa by Atlas 1.28.0.
+Mapped at 2027-01-02 from commit db6f806 by Atlas 1.28.0.
 
 ## What this is
 
 4 parts, mostly Python (59 files), Astro (3), JavaScript (3), shell (3), CSS (2) and TypeScript (2). Work enters through 4 doors; the busiest is CI, which reaches 3 parts. It deploys a site to GitHub Pages.
 
-## What changed since 2026-12-29 (062a6e3)
+## What changed since 2027-01-02 (600d0aa)
 
-- .github/workflows/ci.yml is now also read by tests/test_site_a11y.py.
-- 1 file added and 21 changed content, across 4 parts.
+- CI's push trigger now also names `uv.lock`.
+- pyproject.toml is now read by tests/test_site_a11y.py.
+- requirements/dev.in is now read by tests/test_site_a11y.py.
+- requirements/dev.txt is now also read by tests/test_site_a11y.py.
+- And 1 more new writer or reader of a place.
+- 14 files changed content, across 4 parts.
 
 ## What comes in
 
-1. **CI.** On a pull request to main; on a push to main touching 12 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, scripts/ci_install_locked.sh and 32 more; checks colab_runner/, examples/ and fuzz/.
+1. **CI.** On a pull request to main; on a push to main touching 13 paths; or by hand. Runs scripts/check-audit-allowlist.mjs, scripts/check-audit-allowlist.test.mjs, scripts/ci_install_locked.sh and 32 more; checks colab_runner/, examples/ and fuzz/.
 2. **Deploy site to GitHub Pages.** On a push to main touching 2 paths; or by hand. Runs site/astro.config.mjs and site/src/.
 3. **OpenSSF Scorecard.** On a `branch_protection_rule` event; on a schedule (`37 14 * * 5`), Friday at 14:37 UTC; or by hand. Runs no file this map can see.
 4. **colab_runner** (the package's entry, not published from here). Loads colab_runner/__init__.py.
@@ -45,8 +49,8 @@ CI writes only to site/audit-report.json, which is not tracked.
 - **colab_runner/colab_cli.py** and **colab_runner/runner.py** changed together in 12 of 17 commits, inside the colab_runner part.
 - **colab_runner/colab_cli.py** and **tests/test_tokens.py** changed together in 7 of 12 commits, and the tests part imports the colab_runner part.
 - **colab_runner/cards.py** and **tests/test_cards_and_manifest.py** changed together in 5 of 9 commits, and the tests part imports the colab_runner part.
-- **colab_runner/launcher.py** and **colab_runner/manifest.py** changed together in 7 of 13 commits, inside the colab_runner part.
-- **colab_runner/launcher.py** and **colab_runner/queue.py** changed together in 7 of 14 commits, inside the colab_runner part.
+- **colab_runner/manifest.py** and **tests/test_launcher.py** changed together in 6 of 11 commits, and the tests part imports the colab_runner part.
+- **colab_runner/launcher.py** and **colab_runner/manifest.py** changed together in 8 of 15 commits, inside the colab_runner part.
 
 1 file changed together with its own test, as expected.
 
@@ -81,9 +85,9 @@ CI runs no code this map can follow; it only checks code, so there is no path of
 ## What this map cannot see
 
 - 1 import could not be resolved: `tests/test_fuzz_corpus.py` imports a path built at run time.
-- 7 writes and 16 reads use paths built at run time and are not named here.
+- 7 writes and 15 reads use paths built at run time and are not named here.
 - 3 writes go to places this repository does not track, so they are not listed as generated.
-- 17 writes and 23 reads go to a path their caller passes, not to this repository.
+- 15 writes and 24 reads go to a path their caller passes, not to this repository.
 - 1 write goes to a temporary directory or a path its caller passes, not to this repository.
 - 54 files belong to no part: docs/reference.md, examples/l4_perturbation_hardening/README.md, examples/l4_perturbation_hardening/colab-window.toml and 51 more.
 - Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.

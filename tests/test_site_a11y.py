@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tomllib
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -361,3 +362,87 @@ class BuiltSiteA11yTest(unittest.TestCase):
 
         assert total_tables > 0, "Expected at least one rendered handbook table"
         assert total_pres > 0, "Expected at least one rendered handbook code block"
+
+
+def _norm_pkg(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _parse_req(req: str) -> tuple[str, str]:
+    match = re.fullmatch(r"\s*([A-Za-z0-9._-]+)\s*(.*)", req)
+    assert match is not None, f"Could not parse requirement {req!r}"
+    return _norm_pkg(match.group(1)), match.group(2).replace(" ", "")
+
+
+class LockfileSyncTest(unittest.TestCase):
+    """Guard against uv.lock / requirements/dev.* drifting from pyproject.toml."""
+
+    def test_uv_lock_and_requirements_match_pyproject(self) -> None:
+        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        uv_lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+
+        project = pyproject["project"]
+        assert uv_lock.get("requires-python") == project["requires-python"]
+
+        packages = {_norm_pkg(pkg["name"]): pkg for pkg in uv_lock.get("package", [])}
+        assert "colab-runner" in packages, "uv.lock must contain a colab-runner package entry"
+        root_pkg = packages["colab-runner"]
+        assert root_pkg["version"] == project["version"], (
+            f"uv.lock version {root_pkg['version']!r} drifted from pyproject.toml {project['version']!r}"
+        )
+
+        expected_dev = dict(_parse_req(r) for r in project["optional-dependencies"]["dev"])
+
+        # uv.lock optional-dependencies.dev and metadata.requires-dist must match pyproject.toml
+        lock_dev_names = {
+            _norm_pkg(dep["name"])
+            for dep in root_pkg.get("optional-dependencies", {}).get("dev", [])
+        }
+        assert lock_dev_names == set(expected_dev), (
+            f"uv.lock dev extras {sorted(lock_dev_names)} drifted from pyproject.toml {sorted(expected_dev)}"
+        )
+
+        lock_meta_dev = {
+            _norm_pkg(dep["name"]): dep.get("specifier", "").replace(" ", "")
+            for dep in root_pkg.get("metadata", {}).get("requires-dist", [])
+            if dep.get("marker") == "extra == 'dev'"
+        }
+        assert lock_meta_dev == expected_dev, (
+            f"uv.lock requires-dist dev specifiers {lock_meta_dev} drifted from pyproject.toml {expected_dev}"
+        )
+
+        # requirements/dev.in must match pyproject.toml dev extras
+        dev_in_lines = [
+            line.strip()
+            for line in (REPO_ROOT / "requirements" / "dev.in").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        dev_in = dict(_parse_req(line) for line in dev_in_lines)
+        assert dev_in == expected_dev, (
+            f"requirements/dev.in {dev_in} drifted from pyproject.toml {expected_dev}"
+        )
+
+        # Every pinned package in requirements/dev.txt must exist in uv.lock, and exact pins in pyproject.toml must match
+        dev_txt_pins: dict[str, str] = {}
+        for line in (REPO_ROOT / "requirements" / "dev.txt").read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z0-9._-]+)==([^\s\\]+)", line)
+            if match:
+                dev_txt_pins[_norm_pkg(match.group(1))] = match.group(2)
+
+        for pkg_name in dev_txt_pins:
+            assert pkg_name in packages, f"requirements/dev.txt package {pkg_name!r} is missing from uv.lock"
+
+        for pkg_name, spec in expected_dev.items():
+            assert pkg_name in packages, f"pyproject.toml dev dep {pkg_name!r} is missing from uv.lock"
+            if spec.startswith("=="):
+                pinned = spec[2:]
+                assert packages[pkg_name]["version"] == pinned, (
+                    f"uv.lock {pkg_name}=={packages[pkg_name]['version']} != pyproject.toml {pinned}"
+                )
+                assert dev_txt_pins.get(pkg_name) == pinned, (
+                    f"requirements/dev.txt {pkg_name}=={dev_txt_pins.get(pkg_name)} != pyproject.toml {pinned}"
+                )
+
+    def test_ci_triggers_on_uv_lock(self) -> None:
+        ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+        assert '- "uv.lock"' in ci_text, "ci.yml push paths must include uv.lock"
