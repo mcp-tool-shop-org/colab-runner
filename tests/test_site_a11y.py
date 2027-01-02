@@ -145,6 +145,16 @@ class SiteA11yTest(unittest.TestCase):
         assert contrast_ratio(light["--sl-color-text-invert"], light["--sl-color-accent"]) >= 4.5
         assert contrast_ratio(light["--sl-color-text-accent"], light["--sl-color-accent-low"]) >= 4.5
 
+        # Search input placeholder uses --sl-color-gray-3 on --sl-color-black at opacity: 1 (WCAG 2.2 SC 1.4.3 AA)
+        assert contrast_ratio(dark["--sl-color-gray-3"], dark["--sl-color-black"]) >= 4.5
+        assert contrast_ratio(light["--sl-color-gray-3"], light["--sl-color-black"]) >= 4.5
+
+        # Keyboard-scrollable table wrapper keeps inner tables at display: table (WCAG 2.2 SC 2.1.1)
+        table_rule = re.search(r"\.sl-table-scroll\s*>\s*table\s*\{([^}]*)\}", css, re.S)
+        assert table_rule is not None, ".sl-table-scroll > table rule missing in starlight-custom.css"
+        assert "display: table;" in table_rule.group(1)
+        assert "overflow-x: visible;" in table_rule.group(1)
+
     def test_astro_config_and_component_wiring(self) -> None:
         astro_cfg = (SITE_DIR / "astro.config.mjs").read_text(encoding="utf-8")
         assert re.search(r"alt:\s*''", astro_cfg), "Starlight logo.alt must be empty string"
@@ -157,6 +167,14 @@ class SiteA11yTest(unittest.TestCase):
         assert "import { Icon } from '@astrojs/starlight/components';" in search_src
         assert re.search(r'<kbd[^>]*aria-hidden="true"', search_src)
         assert "border: 1px solid var(--sl-color-hairline);" in search_src
+        placeholder_rule = re.search(
+            r"#starlight__search\s+\.pagefind-ui__search-input::placeholder\s*\{([^}]*)\}",
+            search_src,
+            re.S,
+        )
+        assert placeholder_rule is not None, "Search.astro must override .pagefind-ui__search-input::placeholder"
+        assert "color: var(--sl-color-gray-3);" in placeholder_rule.group(1)
+        assert "opacity: 1;" in placeholder_rule.group(1)
 
         md_src = (SITE_DIR / "src" / "components" / "MarkdownContent.astro").read_text(encoding="utf-8")
         assert "sl-table-scroll" in md_src

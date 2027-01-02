@@ -264,6 +264,24 @@ def _shard_already_done(shard_out_dir: Path) -> Optional[dict[str, Any]]:
     return None
 
 
+def _archive_failed_shard_dir(out_root: Path, shard_id: str, shard_out: Path) -> Optional[Path]:
+    """Archive a non-empty unfinished shard directory so `--resume` can relaunch it cleanly."""
+    if not shard_out.is_dir() or not any(shard_out.iterdir()):
+        return None
+    if (shard_out / "session_open.json").exists() or (shard_out / "stop_pending.json").exists():
+        raise Refused(
+            "SHARD_STOP_UNCONFIRMED",
+            "cannot resume %s: unconfirmed session marker in %s; run stop --out-dir first" % (shard_id, shard_out),
+        )
+    archive_root = out_root / "attempts"
+    archive_root.mkdir(parents=True, exist_ok=True)
+    attempt_idx = 1
+    while (dest := archive_root / ("%s.attempt_%02d" % (shard_id, attempt_idx))).exists():
+        attempt_idx += 1
+    shard_out.rename(dest)
+    return dest
+
+
 def run_shards(
     spec_path: Path | str,
     out_dir: Path | str,
@@ -377,6 +395,22 @@ def run_shards(
                     "exit_code": 0,
                     "out_dir": str(shard_out),
                 }
+            try:
+                archived = _archive_failed_shard_dir(out_root, shard_id, shard_out)
+            except Refused as exc:
+                return {
+                    "shard_id": shard_id,
+                    "shard_index": entry["shard_index"],
+                    "status": "refused",
+                    "resumed": False,
+                    "spend_ccu": 0.0,
+                    "session_stopped_confirmed": False,
+                    "exit_code": 1,
+                    "error": "%s: %s" % (exc.code, exc.message),
+                    "out_dir": str(shard_out),
+                }
+            if archived is not None:
+                log("shard: archived unfinished %s to %s before resume" % (shard_id, archived))
 
         client = None
         if not dry and not local_cpu:
