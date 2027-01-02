@@ -211,6 +211,25 @@ class SiteA11yTest(unittest.TestCase):
             f"ci.yml Coverage step must set {REQUIRE_SITE_DIST_ENV} so missing site/dist fails closed"
         )
 
+    def test_ci_skips_codecov_oidc_upload_on_fork_prs(self) -> None:
+        ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+        marker = "- name: Upload coverage to Codecov"
+        start = ci_text.find(marker)
+        assert start != -1, "ci.yml must define an Upload coverage to Codecov step"
+        next_step = ci_text.find("\n      - name:", start + len(marker))
+        step_block = ci_text[start:] if next_step == -1 else ci_text[start:next_step]
+
+        if_match = re.search(r"^\s*if:\s*(.+)$", step_block, re.M)
+        assert if_match is not None, "Codecov upload step must define an if: condition"
+        cond = if_match.group(1).strip()
+        expected_guard = (
+            "matrix.python-version == '3.12' && "
+            "(github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository)"
+        )
+        assert expected_guard in cond, f"Codecov step if: must guard fork PRs safely, got {cond!r}"
+        assert "use_oidc: true" in step_block
+
 
 class _DocInspector(HTMLParser):
     def __init__(self) -> None:
