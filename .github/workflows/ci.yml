@@ -51,26 +51,6 @@ jobs:
       - name: Install (the package and its dev tools)
         run: bash scripts/ci_install_locked.sh
 
-      - name: Verify (lint, tests, smoke)
-        run: bash verify.sh
-
-      - name: Coverage (floor 90)
-        if: matrix.python-version == '3.12'
-        run: |
-          python -m coverage run --source=colab_runner -m unittest discover -s tests
-          python -m coverage report --fail-under=90
-          python -m coverage xml
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: matrix.python-version == '3.12'
-        with:
-          version: v11.3.1
-          use_oidc: true
-          fail_ci_if_error: false
-          disable_search: true
-          files: coverage.xml
-
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         if: matrix.python-version == '3.12'
         with:
@@ -80,9 +60,10 @@ jobs:
         if: matrix.python-version == '3.12'
         run: npx --yes @dogfood-lab/atlas@1.28.0 check
 
-      # The landing page and handbook build here, so a broken page fails the PR rather than the Pages deploy after
-      # merge (pages.yml runs only on main). The site's npm audit goes through scripts/check-audit-allowlist.mjs
-      # (ported from merchant-league, tested by the node --test line): reviewed, time-boxed exceptions live in
+      # The landing page and handbook build here BEFORE the Python test suite so BuiltSiteA11yTest runs against the
+      # real built HTML instead of skipping, and a broken page fails the PR rather than the Pages deploy after merge
+      # (pages.yml runs only on main). The site's npm audit goes through scripts/check-audit-allowlist.mjs (ported
+      # from merchant-league, tested by the node --test line): reviewed, time-boxed exceptions live in
       # .github/audit-allowlist.json, and any high or critical advisory not listed there, listed but expired, or whose
       # reported range or fix status has changed, still fails this step.
       - name: Site build
@@ -97,6 +78,30 @@ jobs:
           set -e
           node ../scripts/check-audit-allowlist.mjs audit-report.json ../.github/audit-allowlist.json "$AUDIT_EXIT" package-lock.json
           npm run build
+
+      - name: Verify (lint, tests, smoke)
+        env:
+          COLAB_RUNNER_REQUIRE_SITE_DIST: ${{ matrix.python-version == '3.12' && '1' || '' }}
+        run: bash verify.sh
+
+      - name: Coverage (floor 90)
+        if: matrix.python-version == '3.12'
+        env:
+          COLAB_RUNNER_REQUIRE_SITE_DIST: "1"
+        run: |
+          python -m coverage run --source=colab_runner -m unittest discover -s tests
+          python -m coverage report --fail-under=90
+          python -m coverage xml
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.python-version == '3.12'
+        with:
+          version: v11.3.1
+          use_oidc: true
+          fail_ci_if_error: false
+          disable_search: true
+          files: coverage.xml
 
       # Dependency scan (pip-audit, pinned). colab-runner has no runtime dependencies (pyproject: dependencies = []), so
       # this audits the dev dependencies and whatever installing the package pulled in: the environment as
