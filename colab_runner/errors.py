@@ -192,6 +192,10 @@ CODES: dict[str, Code] = {
         "pass --merge-output / --output as a safe relative file path without '..' or leading slash", _FIX),
     "SHARD_MERGE_INCOMPLETE": Code(
         "wait for or resume unfinished shards before merging, or pass --allow-partial explicitly", _FIX),
+    "SHARD_STOP_UNCONFIRMED": Code(
+        "stop and verify the unfinished shard's prior Colab session (`python -m colab_runner stop --out-dir D`) before resuming",
+        _FIX,
+    ),
 }
 
 _UNKNOWN = Code("see the README, \"Using it from a lane\"", False)

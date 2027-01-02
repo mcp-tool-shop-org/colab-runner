@@ -2178,6 +2178,90 @@ class ChunkedDownloadTest(unittest.TestCase):
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertIn("bundle sha256 mismatch", (bad_vm / "o" / "setup.log").read_text(encoding="utf-8"))
 
+    def test_streaming_stage_inputs_and_bundle_split_writer_single_pass(self):
+        import hashlib
+        import shutil
+        import tarfile
+
+        from colab_runner.launcher import _BundleSplitWriter
+        from colab_runner.manifest import WindowSpec, stage_inputs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec_path = _write_spec(root, card="G4", shape="standard", cap=15.0, max_rate=12.0, collect=("out.txt",))
+            payload = b"stream-chunk-" * 400
+            (root / "data.bin").write_bytes(payload)
+            (root / "empty.txt").write_bytes(b"")
+            spec_path.write_text(
+                spec_path.read_text(encoding="utf-8").replace(
+                    'files = ["worker.py"]',
+                    'files = ["worker.py", "data.bin", "empty.txt"]',
+                ),
+                encoding="utf-8",
+            )
+            spec = WindowSpec.from_file(spec_path)
+
+            # 1. stage_inputs streams chunks without calling Path.read_bytes on input files
+            direct_bundle = root / "direct.tar.gz"
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must stream input files")):
+                staged, sealed = stage_inputs(spec, direct_bundle)
+            self.assertIsNone(sealed)
+            by_dst = {rec.dst: rec for rec in staged}
+            self.assertEqual(by_dst["data.bin"].bytes, len(payload))
+            self.assertEqual(by_dst["data.bin"].sha256, hashlib.sha256(payload).hexdigest())
+            self.assertEqual(by_dst["empty.txt"].bytes, 0)
+            self.assertEqual(by_dst["empty.txt"].sha256, hashlib.sha256(b"").hexdigest())
+            with tarfile.open(direct_bundle, "r:gz") as tf:
+                self.assertEqual(sorted(tf.getnames()), ["data.bin", "empty.txt", "worker.py"])
+                ex = tf.extractfile("data.bin")
+                self.assertIsNotNone(ex)
+                assert ex is not None
+                self.assertEqual(ex.read(), payload)
+
+            # 2. _BundleSplitWriter single-file exact-boundary & empty write + multi-part rollover
+            single_path = root / "s_one" / "b.tar.gz"
+            with _BundleSplitWriter(single_path, chunk_bytes=16) as w1:
+                self.assertTrue(w1.writable())
+                self.assertEqual(w1.write(b""), 0)
+                self.assertEqual(w1.write(b"0123456789abcdef"), 16)
+                w1.flush()
+                self.assertEqual(w1.tell(), 16)
+            self.assertEqual(w1.parts, [single_path])
+            self.assertEqual(single_path.read_bytes(), b"0123456789abcdef")
+            self.assertEqual(w1.hexdigest(), hashlib.sha256(b"0123456789abcdef").hexdigest())
+
+            multi_path = root / "s_multi" / "b.tar.gz"
+            raw_stream = bytes(range(256)) * 3
+            with _BundleSplitWriter(multi_path, chunk_bytes=200) as w2:
+                w2.write(raw_stream[:100])
+                w2.write(raw_stream[100:])
+            self.assertFalse(multi_path.exists())
+            self.assertEqual(len(w2.parts), 4)
+            reassembled = b"".join(p.read_bytes() for p in w2.parts)
+            self.assertEqual(reassembled, raw_stream)
+            self.assertEqual(w2.hexdigest(), hashlib.sha256(raw_stream).hexdigest())
+
+            # 3. launch_window dry-run never calls shutil.copyfile and cleans up on mid-stage error
+            dry_out = root / "dry_stream"
+            with mock.patch.object(shutil, "copyfile", side_effect=AssertionError("must not copy bundle")):
+                dry = launch_window(spec_path, dry_out, dry=True)
+            self.assertTrue(Path(dry["bundle"]).is_file())
+
+            # Mid-stage failure cleans up newly created out_dir and leaves pre-existing empty out_dir clean
+            err_new = root / "err_new"
+            with mock.patch("colab_runner.launcher.stage_inputs", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    launch_window(spec_path, err_new, dry=True)
+            self.assertFalse(err_new.exists())
+
+            err_existing = root / "err_existing"
+            err_existing.mkdir()
+            with mock.patch("colab_runner.launcher.stage_inputs", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    launch_window(spec_path, err_existing, dry=True)
+            self.assertTrue(err_existing.is_dir())
+            self.assertEqual(list(err_existing.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,6 +84,12 @@ body {
   border-radius: 0.5rem;
 }
 
+.sl-table-scroll > table {
+  display: table;
+  width: 100%;
+  overflow-x: visible;
+}
+
 .sl-markdown-content :not(pre) > code {
   overflow-wrap: anywhere;
 }

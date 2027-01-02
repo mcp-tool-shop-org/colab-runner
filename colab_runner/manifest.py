@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
-import io
 import json
 import os
 import re
@@ -14,7 +13,7 @@ import tarfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Mapping, Optional
+from typing import Any, BinaryIO, Mapping, Optional, cast
 
 from colab_runner.cards import CardSpec, resolve_card, validate_card_and_shape, vm_card_check_py
 from colab_runner.colab_cli import _is_link
@@ -31,6 +30,24 @@ PREREG_FIELD_RE = re.compile(
     re.I,
 )
 DEFAULT_SEALED_HOST = "colab.google.com"
+_STAGE_BUF_BYTES = 1024 * 1024
+
+
+class _HashingReader:
+    """Streaming file wrapper that computes SHA-256 as `tarfile.addfile` reads chunks."""
+
+    def __init__(self, fh: BinaryIO) -> None:
+        self._fh = fh
+        self._hasher = hashlib.sha256()
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._fh.read(size)
+        if chunk:
+            self._hasher.update(chunk)
+        return chunk
+
+    def hexdigest(self) -> str:
+        return self._hasher.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -734,6 +751,7 @@ def stage_inputs(
     live: bool = False,
     local_cpu: bool = False,
     cli_allow_sealed: bool = False,
+    fileobj: Optional[Any] = None,
 ) -> tuple[list[StagedInputRecord], Optional[dict[str, Any]]]:
     """Validate `spec.input_files`, enforce the sealed pre-registration gate, and pack a deterministic `.tar.gz`."""
     root_raw = Path(spec.inputs_root)
@@ -769,22 +787,39 @@ def stage_inputs(
     )
     sealed_resolved_set = set(sealed_record["resolved_paths"]) if sealed_record is not None else set()
 
+    to_pack: list[tuple[Path, str, str, bool]] = []
+    for item, resolved in resolved_items:
+        in_sealed = sealed_record is not None and str(resolved) in sealed_resolved_set
+        for fp, src_rel, dst_rel in _iter_input_files(resolved, item, root):
+            to_pack.append((fp, src_rel, dst_rel, in_sealed))
+
     staged: list[StagedInputRecord] = []
-    bundle_path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(bundle_path, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
-        for item, resolved in resolved_items:
-            in_sealed = sealed_record is not None and str(resolved) in sealed_resolved_set
-            for fp, src_rel, dst_rel in _iter_input_files(resolved, item, root):
-                data = fp.read_bytes()
-                digest = hashlib.sha256(data).hexdigest()
+    if fileobj is None:
+        bundle_path.parent.mkdir(parents=True, exist_ok=True)
+        tar_cm = tarfile.open(bundle_path, mode="w:gz", format=tarfile.PAX_FORMAT)
+    else:
+        tar_cm = tarfile.open(
+            name=bundle_path.name,
+            mode="w:gz",
+            fileobj=fileobj,
+            format=tarfile.PAX_FORMAT,
+        )
+    with tar_cm as tf:
+        cast(Any, tf).copybufsize = _STAGE_BUF_BYTES
+        for fp, src_rel, dst_rel, in_sealed in to_pack:
+            with fp.open("rb") as raw_fh:
+                file_size = os.fstat(raw_fh.fileno()).st_size
+                reader = _HashingReader(raw_fh)
                 info = tarfile.TarInfo(name=dst_rel)
-                info.size, info.mode = len(data), (0o755 if dst_rel.endswith(".sh") else 0o644)
+                info.size = file_size
+                info.mode = 0o755 if dst_rel.endswith(".sh") else 0o644
                 info.mtime = info.uid = info.gid = 0
                 info.uname = info.gname = ""
-                tf.addfile(info, io.BytesIO(data))
-                staged.append(StagedInputRecord(src=src_rel, dst=dst_rel, bytes=len(data), sha256=digest))
-                if sealed_record is not None and in_sealed:
-                    sealed_record["files"].append({"src": src_rel, "dst": dst_rel, "resolved_path": str(fp), "sha256": digest})
+                tf.addfile(info, cast(BinaryIO, reader))
+                digest = reader.hexdigest()
+            staged.append(StagedInputRecord(src=src_rel, dst=dst_rel, bytes=file_size, sha256=digest))
+            if sealed_record is not None and in_sealed:
+                sealed_record["files"].append({"src": src_rel, "dst": dst_rel, "resolved_path": str(fp), "sha256": digest})
     return staged, sealed_record
 
 

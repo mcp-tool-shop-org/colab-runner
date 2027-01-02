@@ -11,14 +11,13 @@ import shutil
 import signal
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
+from typing import Any, BinaryIO, Callable, Iterator, Mapping, Optional, Sequence
 
 from colab_runner.cards import (
     CARD_CHECK_FAIL_RC, TOTAL_SESSION_CEILING, CardSpec, StudyLedger, pool_key_for_card,
@@ -1381,22 +1380,86 @@ def reconcile_stopped_outcome(
     return outcome
 
 
-def _prepare_bundle_uploads(bundle_path: Path, chunk_bytes: Optional[int] = None) -> tuple[str, list[Path]]:
-    limit = max(1, int(DEFAULT_UPLOAD_CHUNK_BYTES if chunk_bytes is None else chunk_bytes))
-    h = hashlib.sha256()
-    with bundle_path.open("rb") as fh:
-        for blk in iter(lambda: fh.read(_STREAM_BUF_BYTES), b""):
-            h.update(blk)
-    digest = h.hexdigest()
-    if bundle_path.stat().st_size <= limit:
-        return digest, [bundle_path]
-    parts: list[Path] = []
-    with bundle_path.open("rb") as fh:
-        while blk := fh.read(limit):
-            p = bundle_path.with_name(f"{bundle_path.name}.part{len(parts):04d}")
-            p.write_bytes(blk)
-            parts.append(p)
-    return digest, parts
+class _BundleSplitWriter:
+    """Streaming bundle sink that hashes and splits >chunk_bytes archives in a single pass."""
+
+    def __init__(self, bundle_path: Path, chunk_bytes: Optional[int] = None) -> None:
+        self.bundle_path = bundle_path
+        self.chunk_bytes = max(1, int(DEFAULT_UPLOAD_CHUNK_BYTES if chunk_bytes is None else chunk_bytes))
+        self._hasher = hashlib.sha256()
+        self._fh: Optional[BinaryIO] = None
+        self._part_bytes = 0
+        self._parts: list[Path] = []
+        self._split = False
+        self.total_bytes = 0
+
+    def _open_first(self) -> None:
+        self.bundle_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = self.bundle_path.open("wb")
+        self._part_bytes = 0
+        self._parts = [self.bundle_path]
+
+    def _roll_over(self) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+        if not self._split:
+            first_part = self.bundle_path.with_name(f"{self.bundle_path.name}.part0000")
+            self.bundle_path.replace(first_part)
+            self._parts[0] = first_part
+            self._split = True
+        next_part = self.bundle_path.with_name(f"{self.bundle_path.name}.part{len(self._parts):04d}")
+        self._fh = next_part.open("wb")
+        self._parts.append(next_part)
+        self._part_bytes = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.total_bytes
+
+    def flush(self) -> None:
+        if self._fh is not None:
+            self._fh.flush()
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        mv = memoryview(data)
+        n = len(mv)
+        if n == 0:
+            return 0
+        self._hasher.update(mv)
+        off = 0
+        while off < n:
+            if self._fh is None:
+                self._open_first()
+            elif self._part_bytes >= self.chunk_bytes:
+                self._roll_over()
+            take = min(n - off, self.chunk_bytes - self._part_bytes)
+            assert self._fh is not None
+            self._fh.write(mv[off : off + take])
+            self._part_bytes += take
+            self.total_bytes += take
+            off += take
+        return n
+
+    def close(self) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+
+    def __enter__(self) -> "_BundleSplitWriter":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    @property
+    def parts(self) -> list[Path]:
+        return list(self._parts)
+
+    def hexdigest(self) -> str:
+        return self._hasher.hexdigest()
 
 
 @dataclass
@@ -1741,28 +1804,33 @@ def _prepare_launch(
     eff_session = session or default_session_name(spec, card_spec.name)
     window_id = "%s-%s" % (_slug(spec.job), uuid.uuid4().hex[:8])
 
-    # Validate & stage inputs BEFORE creating persistent out_dir files on refusal
-    with tempfile.TemporaryDirectory(prefix="cr-stage-") as stage_tmp:
-        tmp_bundle = Path(stage_tmp) / ("%s_inputs.tar.gz" % spec.job)
-        staged_inputs, sealed_record = stage_inputs(
-            spec,
-            tmp_bundle,
-            actual_card=card_spec.name,
-            actual_host=actual_host,
-            live=live_mode,
-            local_cpu=local_cpu,
-            cli_allow_sealed=allow_sealed,
-        )
-        out_path.mkdir(parents=True, exist_ok=True)
-        staged_dir = out_path / "staged"
-        bundle_name = "%s_inputs.tar.gz" % spec.job
-        script_name = "%s_job.sh" % spec.job
-        bundle_path = staged_dir / bundle_name
-        script_path = staged_dir / script_name
-        staged_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(tmp_bundle, bundle_path)
-
-    bundle_sha, bundle_upload_files = _prepare_bundle_uploads(bundle_path)
+    # Validate & stream-stage inputs directly into out_dir/staged without buffering or re-reading the bundle.
+    staged_dir = out_path / "staged"
+    bundle_name = "%s_inputs.tar.gz" % spec.job
+    script_name = "%s_job.sh" % spec.job
+    bundle_path = staged_dir / bundle_name
+    script_path = staged_dir / script_name
+    with _BundleSplitWriter(bundle_path) as bundle_writer:
+        try:
+            staged_inputs, sealed_record = stage_inputs(
+                spec,
+                bundle_path,
+                actual_card=card_spec.name,
+                actual_host=actual_host,
+                live=live_mode,
+                local_cpu=local_cpu,
+                cli_allow_sealed=allow_sealed,
+                fileobj=bundle_writer,
+            )
+        except BaseException:
+            bundle_writer.close()
+            if created_out_dir:
+                shutil.rmtree(out_path, ignore_errors=True)
+            else:
+                shutil.rmtree(staged_dir, ignore_errors=True)
+            raise
+    bundle_sha = bundle_writer.hexdigest()
+    bundle_upload_files = bundle_writer.parts
     open_bound_s = open_phase_bound_s(
         card_spec, local_cpu=local_cpu, shape_attempts=shape_check_attempts,
         post_open_polls=post_open_polls, rate_poll_interval_s=rate_poll_interval_s,

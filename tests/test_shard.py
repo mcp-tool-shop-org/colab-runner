@@ -429,6 +429,106 @@ class ShardTest(unittest.TestCase):
             self.assertEqual(s2["shards"][0]["status"], "error")
             self.assertIn("future result exploded", s2["shards"][0]["error"])
 
+    def test_resume_archives_failed_shard_and_relaunches_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, items = _init_mini_repo(root)
+            out = Path(td) / "partial_resume"
+
+            # Seed shard_00 as done and shard_01 as previously failed (non-empty, stop confirmed)
+            plan_shards(spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, input_path=items)
+            s0 = out / "shards" / "shard_00"
+            (s0 / "collected").mkdir(parents=True, exist_ok=True)
+            (s0 / "outcome.json").write_text(
+                json.dumps({"status": "done", "spend_ccu": 0.2, "session_stopped_confirmed": True}),
+                encoding="utf-8",
+            )
+            (s0 / "collected" / "results.jsonl").write_text(
+                "\n".join(json.dumps({"id": f"item-{i}", "shard": 0}) for i in (0, 2, 4)) + "\n",
+                encoding="utf-8",
+            )
+
+            s1 = out / "shards" / "shard_01"
+            s1.mkdir(parents=True, exist_ok=True)
+            (s1 / "outcome.json").write_text(
+                json.dumps({"status": "failed", "spend_ccu": 0.1, "session_stopped_confirmed": True}),
+                encoding="utf-8",
+            )
+            (s1 / "stale.log").write_text("prior attempt output\n", encoding="utf-8")
+
+            # Without resume=True, non-empty shard_01 is still refused with OUT_DIR_NOT_EMPTY
+            no_resume = run_shards(
+                spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True, resume=False,
+            )
+            by_id_nr = {r["shard_id"]: r for r in no_resume["shards"]}
+            self.assertEqual(by_id_nr["shard_01"]["status"], "refused")
+            self.assertIn("OUT_DIR_NOT_EMPTY", by_id_nr["shard_01"]["error"])
+            self.assertFalse((out / "attempts").exists())
+
+            # With resume=True, shard_00 is skipped, shard_01 is archived to attempts/shard_01.attempt_01 and succeeds
+            logs: list[str] = []
+            resumed = run_shards(
+                spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5,
+                local_cpu=True, resume=True, merge_output="results.jsonl", log=logs.append,
+            )
+            self.assertEqual(resumed["exit_code"], 0)
+            self.assertEqual(resumed["done"], 2)
+            self.assertEqual(resumed["resumed_count"], 1)
+            self.assertTrue(resumed["all_stopped_confirmed"])
+            self.assertIsNotNone(resumed["merged"])
+            self.assertEqual(resumed["merged"]["record_count"], 6)
+            attempt1 = out / "attempts" / "shard_01.attempt_01"
+            self.assertTrue((attempt1 / "stale.log").is_file())
+            self.assertTrue(any("archived unfinished shard_01" in m for m in logs))
+
+            # Second failure + resume increments to attempt_02
+            (s1 / "outcome.json").write_text(
+                json.dumps({"status": "cap", "spend_ccu": 0.3, "session_stopped_confirmed": True}),
+                encoding="utf-8",
+            )
+            resumed2 = run_shards(
+                spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True, resume=True,
+            )
+            self.assertEqual(resumed2["exit_code"], 0)
+            self.assertTrue((out / "attempts" / "shard_01.attempt_02" / "outcome.json").is_file())
+
+    def test_resume_refuses_unconfirmed_open_or_pending_shard_and_handles_empty_dir(self):
+        from colab_runner.shard import _archive_failed_shard_dir
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            spec, _ = _init_mini_repo(root)
+            out = Path(td) / "unconfirmed"
+            plan_shards(spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5)
+
+            # Non-existent or empty dir returns None without creating attempts/
+            s0 = out / "shards" / "shard_00"
+            self.assertIsNone(_archive_failed_shard_dir(out, "shard_00", s0))
+            s0.mkdir(parents=True, exist_ok=True)
+            self.assertIsNone(_archive_failed_shard_dir(out, "shard_00", s0))
+
+            # session_open.json or stop_pending.json blocks archiving and reports unconfirmed stop
+            (s0 / "session_open.json").write_text('{"session":"s0"}', encoding="utf-8")
+            s1 = out / "shards" / "shard_01"
+            s1.mkdir(parents=True, exist_ok=True)
+            (s1 / "stop_pending.json").write_text('{"session":"s1"}', encoding="utf-8")
+
+            summary = run_shards(
+                spec, out, shards=2, workers=2, card="T4", cap=4.0, max_rate=1.5, local_cpu=True, resume=True,
+            )
+            self.assertEqual(summary["done"], 0)
+            self.assertEqual(summary["failed"], 2)
+            self.assertFalse(summary["all_stopped_confirmed"])
+            for rec in summary["shards"]:
+                self.assertEqual(rec["status"], "refused")
+                self.assertFalse(rec["session_stopped_confirmed"])
+                self.assertIn("SHARD_STOP_UNCONFIRMED", rec["error"])
+            self.assertTrue((s0 / "session_open.json").is_file())
+            self.assertTrue((s1 / "stop_pending.json").is_file())
+            self.assertFalse((out / "attempts").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
