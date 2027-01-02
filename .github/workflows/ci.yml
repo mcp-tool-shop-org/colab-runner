@@ -93,9 +93,10 @@ jobs:
           python -m coverage report --fail-under=90
           python -m coverage xml
 
+      # Fork pull requests get no OIDC token; skip the upload for them.
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.12' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           version: v11.3.1
           use_oidc: true
