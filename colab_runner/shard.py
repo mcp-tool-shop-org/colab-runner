@@ -200,7 +200,7 @@ def merge_shard_outputs(
         if outcome_file.is_file():
             try:
                 rec = json.loads(outcome_file.read_text(encoding="utf-8"))
-                done_ok = rec.get("status") == "done" and rec.get("session_stopped_confirmed") is True
+                done_ok = isinstance(rec, dict) and rec.get("status") == "done" and rec.get("session_stopped_confirmed") is True
             except (OSError, ValueError):
                 done_ok = False
 
@@ -259,7 +259,7 @@ def _shard_already_done(shard_out_dir: Path) -> Optional[dict[str, Any]]:
         rec = json.loads(outcome_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if rec.get("status") == "done" and rec.get("session_stopped_confirmed") is True:
+    if isinstance(rec, dict) and rec.get("status") == "done" and rec.get("session_stopped_confirmed") is True:
         return rec
     return None
 
@@ -325,8 +325,11 @@ def run_shards(
         if outcome_file.is_file():
             try:
                 rec = json.loads(outcome_file.read_text(encoding="utf-8"))
-                spend_ccu = float(rec.get("spend_ccu") or 0.0)
-                stopped_ok = bool(rec.get("session_stopped_confirmed"))
+                if isinstance(rec, dict):
+                    spend_ccu = float(rec.get("spend_ccu") or 0.0)
+                    stopped_ok = bool(rec.get("session_stopped_confirmed"))
+                else:
+                    stopped_ok = not (shard_out / "session_open.json").is_file() and not (shard_out / "stop_pending.json").is_file()
             except (OSError, ValueError):
                 stopped_ok = not (shard_out / "session_open.json").is_file() and not (shard_out / "stop_pending.json").is_file()
         else:
@@ -439,7 +442,7 @@ def run_shards(
                 entry, shard_out, status="interrupted", exit_code=130,
                 err="%s: %s" % (type(exc).__name__, scrub(str(exc))),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — isolate per-shard worker failure into shard_summary.json
             return _record_from_exception(
                 entry, shard_out, status="error", exit_code=2,
                 err="%s: %s" % (type(exc).__name__, scrub(str(exc))),
@@ -448,7 +451,7 @@ def run_shards(
     results: list[dict[str, Any]] = []
     max_workers = max(1, int(plan["workers"]))
     if threading.current_thread() is threading.main_thread():
-        sigs = [signal.SIGINT, signal.SIGTERM]
+        sigs: list[signal.Signals] = [signal.SIGINT, signal.SIGTERM]
         if hasattr(signal, "SIGHUP"):
             sigs.append(signal.SIGHUP)
         for s in sigs:
@@ -460,7 +463,7 @@ def run_shards(
                 entry = futs[fut]
                 try:
                     results.append(fut.result())
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — isolate future error into shard_summary.json
                     results.append(
                         _record_from_exception(
                             entry, Path(entry["out_dir"]), status="error", exit_code=2,

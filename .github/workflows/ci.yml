@@ -79,7 +79,7 @@ jobs:
           node ../scripts/check-audit-allowlist.mjs audit-report.json ../.github/audit-allowlist.json "$AUDIT_EXIT" package-lock.json
           npm run build
 
-      - name: Verify (lint, tests, smoke)
+      - name: Verify (lint, typecheck, tests, smoke)
         env:
           COLAB_RUNNER_REQUIRE_SITE_DIST: ${{ matrix.python-version == '3.12' && '1' || '' }}
         run: bash verify.sh

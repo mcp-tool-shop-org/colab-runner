@@ -255,6 +255,7 @@ class WindowSpec:
         download_parts = out_tbl.get("download_parts", 1)
         require_number("SPEC_INVALID", "outputs.download_parts", download_parts, low=1, inclusive=True, integer=True)
 
+        assert raw_max_rate is not None
         return cls(
             schema_version=schema_version,
             repo=repo,
@@ -600,8 +601,14 @@ def _verify_sealed_gate(
 
     sealed_entries: list[tuple[InputFileSpec, Path]] = []
     for item, resolved in resolved_items:
-        in_repo = spec_repo_root is not None and resolved.is_relative_to(spec_repo_root)
-        repo_pat = _segments_match_sealed(resolved.relative_to(spec_repo_root).parts, deny_globs=spec.deny_globs) if in_repo else None
+        if spec_repo_root is not None and resolved.is_relative_to(spec_repo_root):
+            in_repo = True
+            repo_pat = _segments_match_sealed(
+                resolved.relative_to(spec_repo_root).parts, deny_globs=spec.deny_globs
+            )
+        else:
+            in_repo = False
+            repo_pat = None
         pat_src = _segments_match_sealed(PurePosixPath(item.src).parts, deny_globs=spec.deny_globs)
         pat_dst = _segments_match_sealed(PurePosixPath(item.dst).parts, deny_globs=spec.deny_globs)
         if not in_repo or repo_pat or pat_src or pat_dst:
@@ -776,7 +783,7 @@ def stage_inputs(
                 info.uname = info.gname = ""
                 tf.addfile(info, io.BytesIO(data))
                 staged.append(StagedInputRecord(src=src_rel, dst=dst_rel, bytes=len(data), sha256=digest))
-                if in_sealed:
+                if sealed_record is not None and in_sealed:
                     sealed_record["files"].append({"src": src_rel, "dst": dst_rel, "resolved_path": str(fp), "sha256": digest})
     return staged, sealed_record
 

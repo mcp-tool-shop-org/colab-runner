@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["ruff==0.14.3", "coverage==7.11.0", "setuptools>=68", "wheel"]
+dev = ["ruff==0.14.3", "mypy==1.15.0", "coverage==7.11.0", "setuptools>=68", "wheel"]
 
 [project.urls]
 Repository = "https://github.com/mcp-tool-shop-org/colab-runner"
@@ -27,12 +27,35 @@ include = ["colab_runner*"]
 "colab_runner.vm" = ["*.py"]
 
 [tool.ruff]
+target-version = "py311"
 # vendored byte for byte (see colab_runner/window_lib/PROVENANCE.md); never edited here
 extend-exclude = ["colab_runner/window_lib"]
+
+[tool.ruff.lint]
+select = ["F", "E4", "E7", "E9", "B", "BLE", "S110", "S112"]
 
 [tool.ruff.lint.per-file-ignores]
 # the VM cells are concatenated with lib.py and run as one kernel cell, so their names resolve at run time
 "colab_runner/vm/*.py" = ["F821"]
+"tests/*.py" = ["BLE001", "S110", "E402", "E731"]
+"examples/**/*.py" = ["BLE001", "S110", "E402", "E731"]
+
+[tool.mypy]
+python_version = "3.11"
+platform = "linux"
+files = ["colab_runner"]
+exclude = [
+    "^colab_runner/window_lib/",
+    "^colab_runner/vm/",
+]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "colab_runner.window_lib.*"
+ignore_errors = true
 
 [tool.coverage.run]
 # vendored byte for byte (see colab_runner/window_lib/PROVENANCE.md); pinned by test_window_lib

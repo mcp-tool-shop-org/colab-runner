@@ -175,7 +175,7 @@ class SiteA11yTest(unittest.TestCase):
 
         setup_node_pos = ci_text.find("uses: actions/setup-node@")
         site_build_pos = ci_text.find("- name: Site build")
-        verify_pos = ci_text.find("- name: Verify (lint, tests, smoke)")
+        verify_pos = ci_text.find("- name: Verify (lint, typecheck, tests, smoke)")
         coverage_pos = ci_text.find("- name: Coverage (floor 90)")
 
         assert setup_node_pos != -1, "ci.yml must configure Node before building site/"
